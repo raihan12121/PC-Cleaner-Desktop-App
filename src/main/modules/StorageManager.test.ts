@@ -32,7 +32,7 @@ describe('StorageManager Module', () => {
         }
     }, 15000);
 
-    it('scans large files and folders in a test directory', async () => {
+    it('scans large files and folders in a test directory and counts files accurately', async () => {
         const tempTestDir = path.join(os.tmpdir(), `pc-cleaner-storage-test-${Date.now()}`);
         fs.mkdirSync(tempTestDir, { recursive: true });
 
@@ -40,21 +40,30 @@ describe('StorageManager Module', () => {
         fs.mkdirSync(subDir, { recursive: true });
 
         const sampleLargeFile = path.join(subDir, 'test-video.mp4');
+        const sampleFile2 = path.join(subDir, 'test-file2.txt');
+        const sampleFile3 = path.join(subDir, 'test-file3.txt');
         fs.writeFileSync(sampleLargeFile, Buffer.alloc(1024 * 1024 * 2, 'a')); // 2MB
+        fs.writeFileSync(sampleFile2, 'sample text 2');
+        fs.writeFileSync(sampleFile3, 'sample text 3');
 
         const result = await storageManager.scanLargeFilesAndFolders(tempTestDir, 4);
 
         expect(result.targetPath).toBe(path.resolve(tempTestDir));
-        expect(result.totalScannedFiles).toBeGreaterThanOrEqual(1);
+        expect(result.totalScannedFiles).toBe(3);
         expect(result.topFiles.length).toBeGreaterThanOrEqual(1);
         expect(result.topFiles[0].category).toBe('Video');
         expect(result.topFiles[0].size).toBe(1024 * 1024 * 2);
+
+        // Verify topFolders fileCount is accurately populated (BUG-04 regression test)
+        expect(result.topFolders.length).toBe(1);
+        expect(result.topFolders[0].fileCount).toBe(3);
+        expect(result.topFolders[0].size).toBeGreaterThanOrEqual(1024 * 1024 * 2);
 
         // Cleanup
         fs.rmSync(tempTestDir, { recursive: true, force: true });
     });
 
-    it('safely deletes file and rejects directories', async () => {
+    it('safely deletes file and rejects directories and protected system paths', async () => {
         const tempTestDir = path.join(os.tmpdir(), `pc-cleaner-delete-test-${Date.now()}`);
         fs.mkdirSync(tempTestDir, { recursive: true });
 
@@ -69,6 +78,15 @@ describe('StorageManager Module', () => {
         await expect(storageManager.deleteFile(tempTestDir)).rejects.toThrow(
             'Directories cannot be deleted via file cleaner.'
         );
+
+        if (process.platform === 'win32') {
+            const winSysFile = path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe');
+            if (fs.existsSync(winSysFile)) {
+                await expect(storageManager.deleteFile(winSysFile)).rejects.toThrow(
+                    'Protected system files cannot be deleted.'
+                );
+            }
+        }
 
         fs.rmSync(tempTestDir, { recursive: true, force: true });
     });

@@ -29,6 +29,35 @@ export class PrivacyCleaner extends BaseModule {
         return size;
     }
 
+    private getAllowedRoots(): string[] {
+        const isWin = os.platform() === 'win32';
+        const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+        const roots: string[] = [];
+
+        if (isWin) {
+            roots.push(
+                path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'Network'),
+                path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'History'),
+                path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'History-journal'),
+                path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'Visited Links'),
+                path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'Network'),
+                path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'History'),
+                path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'History-journal'),
+                path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'Visited Links'),
+                path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'Network'),
+                path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'History'),
+                path.join(os.homedir(), 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Recent')
+            );
+        } else {
+            roots.push(
+                path.join(os.homedir(), '.config', 'google-chrome', 'Default', 'Network'),
+                path.join(os.homedir(), '.config', 'google-chrome', 'Default', 'History')
+            );
+        }
+
+        return roots;
+    }
+
     async scan(): Promise<ScanResult> {
         const items: ScanItem[] = [];
         const isWin = os.platform() === 'win32';
@@ -38,17 +67,36 @@ export class PrivacyCleaner extends BaseModule {
 
         if (isWin) {
             const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-            pathsToCheck.push({ id: 'chrome_hist', name: 'Chrome History & Cookies', path: path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'Network'), category: 'Browser Privacy' });
-            pathsToCheck.push({ id: 'edge_hist', name: 'Edge History & Cookies', path: path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'Network'), category: 'Browser Privacy' });
+            // Chrome
+            pathsToCheck.push({ id: 'chrome_cookies', name: 'Chrome Cookies & Sessions', path: path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'Network'), category: 'Browser Privacy' });
+            pathsToCheck.push({ id: 'chrome_history', name: 'Chrome Browsing History', path: path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'History'), category: 'Browser Privacy' });
+            // Edge
+            pathsToCheck.push({ id: 'edge_cookies', name: 'Edge Cookies & Sessions', path: path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'Network'), category: 'Browser Privacy' });
+            pathsToCheck.push({ id: 'edge_history', name: 'Edge Browsing History', path: path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'History'), category: 'Browser Privacy' });
+            // Brave
+            pathsToCheck.push({ id: 'brave_cookies', name: 'Brave Cookies & Sessions', path: path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'Network'), category: 'Browser Privacy' });
+            pathsToCheck.push({ id: 'brave_history', name: 'Brave Browsing History', path: path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'History'), category: 'Browser Privacy' });
+            // OS Recent
             pathsToCheck.push({ id: 'recent_docs', name: 'Recent Documents', path: path.join(os.homedir(), 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Recent'), category: 'OS Privacy' });
         } else {
-            // macOS / Linux browser network caches
-            pathsToCheck.push({ id: 'chrome_hist', name: 'Chrome History & Cookies', path: path.join(os.homedir(), '.config', 'google-chrome', 'Default', 'Network'), category: 'Browser Privacy' });
+            pathsToCheck.push({ id: 'chrome_cookies', name: 'Chrome Cookies & Sessions', path: path.join(os.homedir(), '.config', 'google-chrome', 'Default', 'Network'), category: 'Browser Privacy' });
+            pathsToCheck.push({ id: 'chrome_history', name: 'Chrome Browsing History', path: path.join(os.homedir(), '.config', 'google-chrome', 'Default', 'History'), category: 'Browser Privacy' });
         }
 
         for (const p of pathsToCheck) {
             if (fs.existsSync(p.path)) {
-                const size = await this.getDirectorySize(p.path);
+                let size = 0;
+                try {
+                    const stat = await fs.promises.stat(p.path);
+                    if (stat.isDirectory()) {
+                        size = await this.getDirectorySize(p.path);
+                    } else {
+                        size = stat.size;
+                    }
+                } catch {
+                    size = 0;
+                }
+
                 items.push({
                     id: p.id,
                     name: p.name,
@@ -69,13 +117,7 @@ export class PrivacyCleaner extends BaseModule {
         let bytesFreed = 0;
         let skippedCount = 0;
 
-        const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-        const allowedRoots = [
-            path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'Network'),
-            path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'Network'),
-            path.join(os.homedir(), 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Recent'),
-            path.join(os.homedir(), '.config', 'google-chrome', 'Default', 'Network')
-        ];
+        const allowedRoots = this.getAllowedRoots();
 
         for (const item of items) {
             try {
@@ -124,17 +166,17 @@ export class PrivacyCleaner extends BaseModule {
                     continue;
                 }
 
-                // Normal privacy target: remove directory contents or directory
-                try {
+                // File vs Directory cleanup
+                const stat = await fs.promises.stat(item.path);
+                if (stat.isDirectory()) {
                     await fs.promises.rm(item.path, { recursive: true, force: true });
-                    itemsRemoved++;
-                    bytesFreed += item.size;
-                } catch (rmErr) {
-                    console.warn(`Could not clean locked privacy path ${item.path} (app may be open):`, rmErr);
-                    skippedCount++;
+                } else {
+                    await fs.promises.unlink(item.path);
                 }
+                itemsRemoved++;
+                bytesFreed += item.size;
             } catch (e) {
-                console.error(`Failed to clean privacy item ${item.name}:`, e);
+                console.warn(`Could not clean privacy path ${item.path} (app may be open):`, e);
                 skippedCount++;
             }
         }
@@ -143,7 +185,8 @@ export class PrivacyCleaner extends BaseModule {
             itemsRemoved,
             bytesFreed,
             skippedCount,
-            success: items.length === 0 || itemsRemoved > 0
+            success: items.length === 0 || itemsRemoved > 0,
+            error: skippedCount > 0 ? `${skippedCount} privacy item(s) could not be cleaned (close open browsers and try again).` : undefined
         };
     }
 

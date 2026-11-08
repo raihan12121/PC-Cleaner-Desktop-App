@@ -57,7 +57,7 @@ const SystemMonitor: React.FC = () => {
             }
         };
 
-        const interval = setInterval(fetchMonitorData, 2000);
+        const interval = setInterval(fetchMonitorData, 3000);
         fetchMonitorData();
         return () => clearInterval(interval);
     }, []);
@@ -74,7 +74,7 @@ const SystemMonitor: React.FC = () => {
                 </div>
                 <div className="flex items-center space-x-2 text-[11px] text-[#86868B]">
                     <span className="w-2 h-2 rounded-full bg-[#0A84FF] animate-pulse" />
-                    <span>Polling interval: 2.0s</span>
+                    <span>Polling interval: 3.0s</span>
                 </div>
             </div>
 

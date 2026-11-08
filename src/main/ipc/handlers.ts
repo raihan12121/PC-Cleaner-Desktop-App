@@ -1,4 +1,6 @@
-import { ipcMain, BrowserWindow, nativeTheme } from 'electron';
+import { ipcMain, BrowserWindow, nativeTheme, dialog, app } from 'electron';
+import fs from 'fs';
+import path from 'path';
 import si from 'systeminformation';
 import * as cron from 'node-cron';
 import { IPC_CHANNELS } from './channels';
@@ -63,7 +65,7 @@ export function registerIpcHandlers() {
         if (!BrowserWindow.fromWebContents(event.sender)) return { error: 'Window not found' };
         resetDatabase(); scanRegistry.clear(); await scheduler.loadSchedules(); return { success: true };
     });
-    ipcMain.handle(IPC_CHANNELS.GET_VERSION, () => process.env.npm_package_version || '1.0.6');
+    ipcMain.handle(IPC_CHANNELS.GET_VERSION, () => app.getVersion());
     ipcMain.on(IPC_CHANNELS.WINDOW_MINIMIZE, event => BrowserWindow.fromWebContents(event.sender)?.minimize());
     ipcMain.on(IPC_CHANNELS.WINDOW_MAXIMIZE, event => { const win = BrowserWindow.fromWebContents(event.sender); if (win?.isMaximized()) win.unmaximize(); else win?.maximize(); });
     ipcMain.on(IPC_CHANNELS.WINDOW_CLOSE, event => BrowserWindow.fromWebContents(event.sender)?.close());
@@ -158,7 +160,11 @@ export function registerIpcHandlers() {
     ipcMain.handle(IPC_CHANNELS.STORAGE_DRIVE_OPEN, async (_event, targetPath: unknown) => {
         try {
             if (typeof targetPath !== 'string') return { error: 'Invalid path' };
-            await storageManager.openPath(targetPath);
+            const resolved = path.resolve(targetPath);
+            if (!fs.existsSync(resolved) || !fs.statSync(resolved).isDirectory()) {
+                return { error: 'Target path is not an accessible directory.' };
+            }
+            await storageManager.openPath(resolved);
             return { success: true };
         } catch (e) {
             return { error: String(e) };
@@ -213,8 +219,23 @@ export function registerIpcHandlers() {
 
     ipcMain.handle(IPC_CHANNELS.PROCESS_KILL, async (_event, pid: unknown) => {
         try {
-            if (typeof pid !== 'number' || isNaN(pid)) return { error: 'Invalid process PID' };
+            if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 4) return { error: 'Invalid process PID' };
             return await processManager.killProcess(pid);
+        } catch (e) {
+            return { error: String(e) };
+        }
+    });
+
+    ipcMain.handle(IPC_CHANNELS.DIALOG_SELECT_FOLDER, async (event) => {
+        try {
+            const win = BrowserWindow.fromWebContents(event.sender);
+            const result = win
+                ? await dialog.showOpenDialog(win, { properties: ['openDirectory'] })
+                : await dialog.showOpenDialog({ properties: ['openDirectory'] });
+            if (!result.canceled && result.filePaths.length > 0) {
+                return { path: result.filePaths[0] };
+            }
+            return { canceled: true };
         } catch (e) {
             return { error: String(e) };
         }

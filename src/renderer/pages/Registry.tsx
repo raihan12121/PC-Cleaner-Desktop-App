@@ -40,7 +40,7 @@ const Registry: React.FC = () => {
             setRollbackMessage(null);
             try {
                 const result = await window.api.invoke(IPC_CHANNELS.REGISTRY_CLEAN, selected, scanData.scanId);
-                if (result && result.error) {
+                if (result && result.error && (!result.itemsRemoved || result.itemsRemoved === 0)) {
                     throw new Error(result.error);
                 }
                 setCleanSummary(result);
@@ -48,6 +48,9 @@ const Registry: React.FC = () => {
                     ...scanData,
                     items: scanData.items.filter(item => !selected.find(s => s.id === item.id)),
                 });
+                if (result && result.error && result.itemsRemoved > 0) {
+                    alert(`Partially cleaned: ${result.itemsRemoved} keys removed. Note: ${result.error}`);
+                }
             } catch (e: any) {
                 alert('Registry cleanup failed: ' + (e?.message || e));
             } finally {

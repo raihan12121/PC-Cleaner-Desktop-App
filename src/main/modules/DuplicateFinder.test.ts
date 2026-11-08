@@ -90,4 +90,57 @@ describe('DuplicateFinder Module', () => {
         expect(fs.existsSync(testFile)).toBe(true);
         expect(fs.readFileSync(testFile, 'utf8')).toBe('file content before clean');
     });
+
+    it('rollback preserves backup and restores with collision name when destination already exists', async () => {
+        const testFile = path.join(tempTargetDir, 'collision_test.txt');
+        fs.writeFileSync(testFile, 'initial duplicate content');
+        const stat = fs.statSync(testFile);
+
+        const finder = new DuplicateFinder();
+        const scanItem = {
+            id: 'dup_collision_1',
+            name: 'collision_test.txt',
+            path: testFile,
+            size: stat.size,
+            category: 'Duplicate Set 1',
+            selected: true,
+            metadata: { rootDir: tempTargetDir }
+        };
+
+        // Clean creates backup and unlinks original
+        await finder.clean([scanItem]);
+        expect(fs.existsSync(testFile)).toBe(false);
+
+        // Simulate user or process creating a new file at original path before rollback
+        fs.writeFileSync(testFile, 'newly created conflicting file');
+
+        // Rollback should restore as collision copy instead of silently deleting backup (BUG-02 fix)
+        await finder.rollback();
+
+        const restoredCopy = path.join(tempTargetDir, 'collision_test (Restored Duplicate).txt');
+        expect(fs.existsSync(restoredCopy)).toBe(true);
+        expect(fs.readFileSync(restoredCopy, 'utf8')).toBe('initial duplicate content');
+        expect(fs.readFileSync(testFile, 'utf8')).toBe('newly created conflicting file');
+    });
+
+    it('scans and accurately groups identical files while selecting redundant copies', async () => {
+        const file1 = path.join(tempTargetDir, 'copy1.txt');
+        const file2 = path.join(tempTargetDir, 'copy2.txt');
+        const fileUnique = path.join(tempTargetDir, 'unique.txt');
+
+        fs.writeFileSync(file1, 'identical twin data');
+        fs.writeFileSync(file2, 'identical twin data');
+        fs.writeFileSync(fileUnique, 'completely different content');
+
+        const finder = new DuplicateFinder();
+        const scanResult = await finder.scan({ directory: tempTargetDir });
+
+        expect(scanResult.items.length).toBe(2); // Only the 2 duplicate copies
+        const selected = scanResult.items.filter(i => i.selected);
+        const unselected = scanResult.items.filter(i => !i.selected);
+
+        expect(selected.length).toBe(1); // One marked for deletion
+        expect(unselected.length).toBe(1); // One preserved
+        expect(scanResult.totalBytes).toBeGreaterThan(0);
+    });
 });

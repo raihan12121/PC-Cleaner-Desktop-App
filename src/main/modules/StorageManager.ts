@@ -3,6 +3,7 @@ import path from 'path';
 import { execFile } from 'child_process';
 import si from 'systeminformation';
 import { shell } from 'electron';
+import { isPathWithin } from '../validation';
 
 export interface DriveInfo {
     letter: string;
@@ -199,15 +200,21 @@ export class StorageManager {
                             continue;
                         }
 
+                        // Initialize top level folder entry before traversing children
+                        if (depth === 0) {
+                            topFoldersMap.set(fullPath, { size: 0, count: 0 });
+                        }
+
                         // Determine top level folder key
                         const key = depth === 0 ? fullPath : (rootFolderKey || fullPath);
                         const subSize = await walk(fullPath, depth + 1, key);
                         dirSizeBytes += subSize;
 
                         if (depth === 0) {
-                            const cur = topFoldersMap.get(fullPath) || { size: 0, count: 0 };
-                            cur.size += subSize;
-                            topFoldersMap.set(fullPath, cur);
+                            const cur = topFoldersMap.get(fullPath);
+                            if (cur) {
+                                cur.size += subSize;
+                            }
                         }
                     } else if (entry.isFile()) {
                         totalFilesScanned++;
@@ -370,7 +377,7 @@ $appsList | ConvertTo-Json -Compress
     }
 
     /**
-     * Safely delete a large file requested by the user
+     * Safely delete a large file requested by the user, moving to Recycle Bin when possible
      */
     async deleteFile(filePath: string): Promise<{ success: boolean; bytesFreed: number }> {
         const resolved = path.resolve(filePath);
@@ -383,7 +390,27 @@ $appsList | ConvertTo-Json -Compress
             throw new Error('Directories cannot be deleted via file cleaner.');
         }
 
-        await fs.promises.unlink(resolved);
+        // Prevent deleting from protected Windows directories
+        if (process.platform === 'win32') {
+            const winDir = process.env.SystemRoot || 'C:\\Windows';
+            const progFiles = process.env.ProgramFiles || 'C:\\Program Files';
+            const progFilesX86 = process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+            if (isPathWithin(resolved, winDir) || isPathWithin(resolved, progFiles) || isPathWithin(resolved, progFilesX86)) {
+                throw new Error('Protected system files cannot be deleted.');
+            }
+        }
+
+        // Move to Recycle Bin via shell.trashItem for safety
+        if (shell?.trashItem) {
+            try {
+                await shell.trashItem(resolved);
+            } catch {
+                await fs.promises.unlink(resolved);
+            }
+        } else {
+            await fs.promises.unlink(resolved);
+        }
+
         return { success: true, bytesFreed: stat.size };
     }
 }

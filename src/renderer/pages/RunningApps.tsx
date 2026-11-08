@@ -44,7 +44,7 @@ const RunningApps: React.FC = () => {
     // Auto-refresh interval
     useEffect(() => {
         if (!autoRefresh) return;
-        const interval = setInterval(fetchProcesses, 3000);
+        const interval = setInterval(fetchProcesses, 4000);
         return () => clearInterval(interval);
     }, [autoRefresh]);
 

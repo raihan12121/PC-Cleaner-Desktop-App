@@ -1,4 +1,4 @@
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import si from 'systeminformation';
 
 export interface ProcessDetails {
@@ -124,10 +124,10 @@ export class ProcessManager {
 
         if (process.platform === 'win32') {
             return new Promise((resolve, reject) => {
-                exec(`taskkill /F /T /PID ${pid}`, { timeout: 5000 }, (err) => {
+                execFile('taskkill.exe', ['/F', '/T', '/PID', String(pid)], { timeout: 5000 }, (err) => {
                     if (err) {
                         try {
-                            process.kill(pid, 'SIGKILL');
+                            process.kill(pid, 'SIGTERM');
                             resolve({ success: true });
                         } catch (killErr) {
                             reject(new Error(`Failed to terminate process ${pid}: ${err.message || killErr}`));

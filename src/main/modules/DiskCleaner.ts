@@ -295,11 +295,11 @@ export class DiskCleaner extends BaseModule {
         await fs.promises.unlink(filePath);
     }
 
-    private async cleanSingleFile(item: ScanItem, allowedRoots: string[], shred: boolean): Promise<boolean> {
+    private async cleanSingleFile(item: ScanItem, allowedRoots: string[], shred: boolean): Promise<{ success: boolean; actuallyFreed: boolean }> {
         try {
             await assertSafeFileInRoots(item.path, allowedRoots);
             if (!fs.existsSync(item.path)) {
-                return true; // Already gone
+                return { success: true, actuallyFreed: false }; // Already gone
             }
 
             // Remove read-only attribute on Windows
@@ -308,20 +308,20 @@ export class DiskCleaner extends BaseModule {
             if (shred) {
                 try {
                     await this.secureDelete(item.path);
-                    return true;
-                } catch {
-                    // Fallback to unlink if shred write fails
+                    return { success: true, actuallyFreed: true };
+                } catch (shredErr) {
+                    console.warn(`Secure shred overwrite failed for ${item.path}; falling back to standard deletion:`, shredErr);
                     await fs.promises.chmod(item.path, 0o666).catch(() => { /* ignore */ });
                     await fs.promises.unlink(item.path);
-                    return true;
+                    return { success: true, actuallyFreed: true };
                 }
             } else {
                 await fs.promises.unlink(item.path);
-                return true;
+                return { success: true, actuallyFreed: true };
             }
         } catch {
             // File is locked or in-use by an active process
-            return false;
+            return { success: false, actuallyFreed: false };
         }
     }
 
@@ -429,13 +429,13 @@ export class DiskCleaner extends BaseModule {
             const batch = normalFiles.slice(i, i + CONCURRENCY);
             const results = await Promise.all(
                 batch.map(async item => {
-                    const success = await this.cleanSingleFile(item, allowedRoots, shred);
-                    return { item, success };
+                    const status = await this.cleanSingleFile(item, allowedRoots, shred);
+                    return { item, ...status };
                 })
             );
 
-            for (const { item, success } of results) {
-                if (success) {
+            for (const { item, success, actuallyFreed } of results) {
+                if (success && actuallyFreed) {
                     itemsRemoved++;
                     bytesFreed += item.size;
                     removedItemIds.push(item.id);

@@ -220,11 +220,19 @@ export class DuplicateFinder extends BaseModule {
                     // Restore to original location if not currently existing
                     if (!fs.existsSync(meta.originalPath)) {
                         await fs.promises.copyFile(backupFile, meta.originalPath);
+                        await fs.promises.unlink(backupFile).catch(() => { /* ignore */ });
+                        await fs.promises.unlink(metaPath).catch(() => { /* ignore */ });
+                    } else {
+                        // Original file still exists; restore with a collision-free name so backup is never lost
+                        const ext = path.extname(meta.originalPath);
+                        const base = path.basename(meta.originalPath, ext);
+                        const restoredPath = path.join(parentDir, `${base} (Restored Duplicate)${ext}`);
+                        if (!fs.existsSync(restoredPath)) {
+                            await fs.promises.copyFile(backupFile, restoredPath);
+                            await fs.promises.unlink(backupFile).catch(() => { /* ignore */ });
+                            await fs.promises.unlink(metaPath).catch(() => { /* ignore */ });
+                        }
                     }
-
-                    // Clean up restore file
-                    await fs.promises.unlink(backupFile).catch(() => { /* ignore */ });
-                    await fs.promises.unlink(metaPath).catch(() => { /* ignore */ });
                 }
             } catch (err) {
                 console.warn(`Failed to restore duplicate backup ${metaFile}:`, err);

@@ -19,13 +19,32 @@ const DuplicateFinder: React.FC = () => {
     const { invoke: startScan, loading: scanning, error, data: scanData, setData: setScanData } = useIpc<DuplicateScanResult>(IPC_CHANNELS.DUPLICATE_SCAN);
     const [cleaning, setCleaning] = useState(false);
     const [restoring, setRestoring] = useState(false);
+    const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
     const [cleanSummary, setCleanSummary] = useState<CleanResult | null>(null);
     const [restoreStatus, setRestoreStatus] = useState<string | null>(null);
+
+    const handleSelectFolder = async () => {
+        try {
+            const res = await window.api.invoke(IPC_CHANNELS.DIALOG_SELECT_FOLDER);
+            if (res && res.path) {
+                setSelectedFolder(res.path);
+                setCleanSummary(null);
+                setRestoreStatus(null);
+                startScan({ directory: res.path });
+            }
+        } catch (e: any) {
+            console.error('Failed to open directory dialog:', e);
+        }
+    };
 
     const handleScan = () => {
         setCleanSummary(null);
         setRestoreStatus(null);
-        startScan();
+        if (selectedFolder) {
+            startScan({ directory: selectedFolder });
+        } else {
+            startScan();
+        }
     };
 
     const handleClean = async () => {
@@ -121,9 +140,21 @@ const DuplicateFinder: React.FC = () => {
             <div className="flex justify-between items-center mb-6 shrink-0">
                 <div>
                     <h1 className="text-2xl font-bold text-white tracking-tight">Duplicate Files</h1>
-                    <p className="text-[13px] text-[#86868B] mt-0.5">Detect redundant copies across storage using cryptographic binary hashing</p>
+                    <p className="text-[13px] text-[#86868B] mt-0.5">
+                        Detect redundant copies in {selectedFolder ? selectedFolder : 'Downloads folder'} using binary hashing
+                    </p>
                 </div>
                 <div className="flex items-center space-x-3">
+                    <button
+                        onClick={handleSelectFolder}
+                        disabled={scanning || cleaning}
+                        className="apple-btn-secondary px-3.5 py-2 rounded-xl text-[12px] font-semibold flex items-center space-x-1.5 disabled:opacity-50"
+                    >
+                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+                        </svg>
+                        <span>{selectedFolder ? 'Change Folder' : 'Choose Folder'}</span>
+                    </button>
                     <button
                         onClick={handleRestore}
                         disabled={scanning || cleaning || restoring}
@@ -142,7 +173,7 @@ const DuplicateFinder: React.FC = () => {
                                 <span>Scanning...</span>
                             </>
                         ) : (
-                            <span>Scan Downloads</span>
+                            <span>{selectedFolder ? 'Scan Selected' : 'Scan Downloads'}</span>
                         )}
                     </button>
                     <button

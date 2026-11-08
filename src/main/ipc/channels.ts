@@ -64,7 +64,10 @@ export const IPC_CHANNELS = {
     SPECS_GET: 'system:specs:get',
 
     // Theme Management
-    THEME_SET: 'theme:set'
+    THEME_SET: 'theme:set',
+
+    // System Dialogs
+    DIALOG_SELECT_FOLDER: 'dialog:selectFolder'
 } as const;
 
 export type IpcChannel = typeof IPC_CHANNELS[keyof typeof IPC_CHANNELS];

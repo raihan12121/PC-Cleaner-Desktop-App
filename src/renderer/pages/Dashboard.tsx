@@ -38,37 +38,47 @@ const Dashboard: React.FC = () => {
                 const history = await getTimeline();
                 const drives = await getDriveHealth().catch((): null => null);
 
+                let calculatedDriveScore = 100;
                 if (drives && Array.isArray(drives.items) && drives.items.length > 0) {
                     const firstDrive = drives.items[0];
-                    const score = firstDrive.metadata?.healthScore ?? 100;
+                    calculatedDriveScore = firstDrive.metadata?.healthScore ?? 100;
                     const status = firstDrive.metadata?.healthStatus ?? 'Healthy';
                     setDriveStatus({
                         status,
-                        score,
+                        score: calculatedDriveScore,
                         name: firstDrive.name || 'Primary Drive'
                     });
                 }
 
                 if (info && !info.error) {
                     const mainDisk = info.disk?.find((d: { mount?: string; used?: number; size?: number }): boolean => Boolean(d.mount?.toLowerCase().startsWith('c:'))) || info.disk?.[0];
-                    if (mainDisk) {
+                    let diskScore = 100;
+                    if (mainDisk && mainDisk.size > 0) {
                         setPieData([
                             { name: 'Used', value: Math.max(0, mainDisk.used || 0) },
                             { name: 'Free', value: Math.max(0, (mainDisk.size || 0) - (mainDisk.used || 0)) }
                         ]);
 
-                        const usageRatio = mainDisk.size > 0 ? mainDisk.used / mainDisk.size : 0;
-                        setHealthScore(Math.max(20, Math.floor(100 - (usageRatio * 80))));
+                        const usageRatio = mainDisk.used / mainDisk.size;
+                        diskScore = Math.max(20, Math.floor(100 - (usageRatio * 75)));
                     }
 
+                    let ramScore = 100;
                     if (info.mem) {
                         const usedRam = info.mem.used ?? info.mem.active ?? 0;
+                        const totalRam = info.mem.total || 1;
                         setStats(prev => ({
                             ...prev,
                             ramUsed: usedRam / (1024 ** 3),
-                            ramTotal: (info.mem.total || 1) / (1024 ** 3)
+                            ramTotal: totalRam / (1024 ** 3)
                         }));
+                        const ramRatio = usedRam / totalRam;
+                        ramScore = Math.max(20, Math.floor(100 - (ramRatio * 60)));
                     }
+
+                    // Composite Health Index: 45% Disk Storage, 30% S.M.A.R.T. Hardware Health, 25% RAM Load
+                    const composite = Math.round((diskScore * 0.45) + (calculatedDriveScore * 0.30) + (ramScore * 0.25));
+                    setHealthScore(Math.min(100, Math.max(20, composite)));
                 }
 
                 if (Array.isArray(history)) {

@@ -63,6 +63,15 @@ const createWindow = (): void => {
     show: false,
   });
 
+  // Security: deny new window creation and prevent arbitrary external navigation
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, navigationUrl) => {
+    const currentUrl = mainWindow?.webContents.getURL();
+    if (currentUrl && navigationUrl !== currentUrl && !navigationUrl.startsWith('file://')) {
+      event.preventDefault();
+    }
+  });
+
   mainWindow.on('closed', () => {
     mainWindow = null;
   });

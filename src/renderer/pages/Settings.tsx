@@ -73,7 +73,7 @@ const Settings: React.FC = () => {
                             <div className="mr-4">
                                 <div className="text-[13px] font-semibold text-white">Daily Automatic Maintenance</div>
                                 <div className="text-[11px] text-[#86868B] mt-0.5">
-                                    Silently purge system and user caches at 2:00 AM (Recycle Bin is safely excluded)
+                                    Silently purge system and user caches at 2:00 AM while PC Cleaner is running (Recycle Bin is safely excluded)
                                 </div>
                             </div>
                             <div

@@ -76,7 +76,7 @@ const createTables = () => {
   `);
 };
 
-export const resetDatabase = () => {
+export const resetDatabase = (clearBackups = true) => {
     if (!db) return;
     db.exec(`
     DROP TABLE IF EXISTS clean_history;
@@ -86,13 +86,14 @@ export const resetDatabase = () => {
   `);
     createTables();
 
-    // Clean up physical restore directories so orphaned files do not remain on disk
-    try {
-        const restoreDir = path.join(app.getPath('userData'), 'restore');
-        if (fs.existsSync(restoreDir)) {
-            fs.rmSync(restoreDir, { recursive: true, force: true });
+    if (clearBackups) {
+        try {
+            const restoreDir = path.join(app.getPath('userData'), 'restore');
+            if (fs.existsSync(restoreDir)) {
+                fs.rmSync(restoreDir, { recursive: true, force: true });
+            }
+        } catch (e) {
+            console.warn('Could not remove restore directory during reset:', e);
         }
-    } catch (e) {
-        console.warn('Could not remove restore directory during reset:', e);
     }
 };
