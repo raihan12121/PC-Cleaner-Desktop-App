@@ -11,11 +11,9 @@ const Dashboard: React.FC = () => {
     const { invoke: getTimeline } = useIpc(IPC_CHANNELS.DB_QUERY_TIMELINE);
     const { invoke: getDriveHealth } = useIpc(IPC_CHANNELS.DRIVE_HEALTH);
 
-    const [healthScore, setHealthScore] = useState(100);
-    const [driveStatus, setDriveStatus] = useState<{ status: string; score: number; name?: string }>({
-        status: 'Healthy',
-        score: 100,
-        name: 'Primary Drive'
+    const [healthScore, setHealthScore] = useState<number | null>(null);
+    const [driveStatus, setDriveStatus] = useState<{ status: string; score: number | null; name: string }>({
+        status: 'Unavailable', score: null, name: 'No drive reading'
     });
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [stats, setStats] = useState({
@@ -34,21 +32,18 @@ const Dashboard: React.FC = () => {
         const fetchData = async (firstLoad = false) => {
             if (firstLoad) setIsRefreshing(true);
             try {
-                const info = await getInfo();
-                const history = await getTimeline();
-                const drives = await getDriveHealth().catch((): null => null);
-
-                let calculatedDriveScore = 100;
-                if (drives && Array.isArray(drives.items) && drives.items.length > 0) {
-                    const firstDrive = drives.items[0];
-                    calculatedDriveScore = firstDrive.metadata?.healthScore ?? 100;
-                    const status = firstDrive.metadata?.healthStatus ?? 'Healthy';
-                    setDriveStatus({
-                        status,
-                        score: calculatedDriveScore,
-                        name: firstDrive.name || 'Primary Drive'
-                    });
-                }
+                const [info, history, drives] = await Promise.all([
+                    getInfo().catch((): null => null), getTimeline().catch((): null => null),
+                    getDriveHealth().catch((): null => null)
+                ]);
+                const drive = drives?.priorityDrive;
+                const calculatedDriveScore = drive?.metadata?.healthScore ?? null;
+                setDriveStatus({
+                    status: drive?.metadata?.healthStatus ?? 'Unavailable',
+                    score: calculatedDriveScore,
+                    name: drive?.name ?? 'No drive reading'
+                });
+                setHealthScore(null);
 
                 if (info && !info.error) {
                     const mainDisk = info.disk?.find((d: { mount?: string; used?: number; size?: number }): boolean => Boolean(d.mount?.toLowerCase().startsWith('c:'))) || info.disk?.[0];
@@ -77,8 +72,10 @@ const Dashboard: React.FC = () => {
                     }
 
                     // Composite Health Index: 45% Disk Storage, 30% S.M.A.R.T. Hardware Health, 25% RAM Load
-                    const composite = Math.round((diskScore * 0.45) + (calculatedDriveScore * 0.30) + (ramScore * 0.25));
-                    setHealthScore(Math.min(100, Math.max(20, composite)));
+                    if (calculatedDriveScore !== null && mainDisk?.size > 0 && info.mem?.total > 0) {
+                        const composite = Math.round(diskScore * 0.45 + calculatedDriveScore * 0.30 + ramScore * 0.25);
+                        setHealthScore(Math.min(calculatedDriveScore, Math.max(20, composite)));
+                    }
                 }
 
                 if (Array.isArray(history)) {
@@ -136,8 +133,8 @@ const Dashboard: React.FC = () => {
                 <div className="apple-glass rounded-2xl p-5 flex flex-col items-center justify-center relative overflow-hidden">
                     <div className="w-full flex items-center justify-between mb-3">
                         <span className="text-[11px] font-semibold text-[#86868B] uppercase tracking-wider">Health Index</span>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${healthScore > 80 ? 'bg-[#30D158]/15 text-[#30D158]' : healthScore > 50 ? 'bg-[#FF9F0A]/15 text-[#FF9F0A]' : 'bg-[#FF453A]/15 text-[#FF453A]'}`}>
-                            {healthScore > 80 ? 'Optimal' : healthScore > 50 ? 'Moderate' : 'Action Needed'}
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${healthScore === null ? 'text-[#86868B]' : healthScore > 80 ? 'bg-[#30D158]/15 text-[#30D158]' : healthScore > 50 ? 'bg-[#FF9F0A]/15 text-[#FF9F0A]' : 'bg-[#FF453A]/15 text-[#FF453A]'}`}>
+                            {healthScore === null ? 'Unavailable' : healthScore > 80 ? 'Optimal' : healthScore > 50 ? 'Moderate' : 'Action Needed'}
                         </span>
                     </div>
 
@@ -149,15 +146,15 @@ const Dashboard: React.FC = () => {
                                 cy="50"
                                 r="42"
                                 fill="none"
-                                stroke={healthScore > 80 ? '#30D158' : healthScore > 50 ? '#FF9F0A' : '#FF453A'}
+                                stroke={healthScore === null ? 'transparent' : healthScore > 80 ? '#30D158' : healthScore > 50 ? '#FF9F0A' : '#FF453A'}
                                 strokeWidth="6"
-                                strokeDasharray={`${healthScore * 2.64} 264`}
+                                strokeDasharray={`${(healthScore ?? 0) * 2.64} 264`}
                                 strokeLinecap="round"
                                 className="transition-all duration-1000"
                             />
                         </svg>
                         <div className="absolute flex flex-col items-center justify-center">
-                            <span className="text-4xl font-extrabold text-white tracking-tight">{healthScore}</span>
+                            <span className="text-4xl font-extrabold text-white tracking-tight">{healthScore ?? '—'}</span>
                             <span className="text-[10px] font-semibold text-[#86868B] uppercase tracking-wider">out of 100</span>
                         </div>
                     </div>
@@ -227,18 +224,15 @@ const Dashboard: React.FC = () => {
                     <div className="apple-glass rounded-2xl p-4 flex-1 flex flex-col justify-between">
                         <div className="flex items-center justify-between text-[11px]">
                             <span className="font-semibold text-[#86868B] uppercase tracking-wider">Drive Reliability</span>
-                            <span className={`font-semibold px-2 py-0.5 rounded-full text-[10px] ${driveStatus.score >= 80 ? 'bg-[#30D158]/15 text-[#30D158]' : 'bg-[#FF9F0A]/15 text-[#FF9F0A]'}`}>
+                            <span className={`font-semibold px-2 py-0.5 rounded-full text-[10px] ${driveStatus.score === null ? 'text-[#86868B]' : driveStatus.score === 20 ? 'text-[#FF453A]' : driveStatus.score >= 80 ? 'bg-[#30D158]/15 text-[#30D158]' : 'bg-[#FF9F0A]/15 text-[#FF9F0A]'}`}>
                                 {driveStatus.status}
                             </span>
                         </div>
                         <div className="flex items-center space-x-2 my-1">
-                            <svg className={`w-5 h-5 ${driveStatus.score >= 80 ? 'text-[#30D158]' : 'text-[#FF9F0A]'}`} fill="currentColor" viewBox="0 0 20 20">
-                                <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
-                            </svg>
                             <span className="text-[13px] font-semibold text-white truncate">{driveStatus.name}</span>
                         </div>
                         <span className="text-[11px] text-[#86868B] font-mono">
-                            Diagnostic Rating: {driveStatus.score}/100
+                            {driveStatus.score === null ? 'No diagnostic rating' : `Diagnostic rating ${driveStatus.score}/100`}
                         </span>
                     </div>
                 </div>

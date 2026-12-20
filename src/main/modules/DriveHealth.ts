@@ -1,10 +1,24 @@
 import { BaseModule, ScanItem, ScanResult, CleanResult } from './BaseModule';
 import si from 'systeminformation';
 
+export function assessDrive(raw: unknown, temperature?: number) {
+    const status = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (['predicted failure', 'pred fail', 'failed', 'failing', 'bad', 'error', 'critical', 'unhealthy'].includes(status)) {
+        return { healthStatus: 'Failing', healthScore: 20 };
+    }
+    if (['degraded', 'warning', 'caution'].includes(status) || (Number.isFinite(temperature) && temperature > 60)) {
+        return { healthStatus: 'Watch', healthScore: 60 };
+    }
+    if (['ok', 'healthy', 'passed', 'verified'].includes(status)) {
+        return { healthStatus: 'Healthy', healthScore: 100 };
+    }
+    return { healthStatus: 'Unavailable', healthScore: null };
+}
+
 export class DriveHealth extends BaseModule {
     readonly moduleName = 'DriveHealth';
 
-    async scan(): Promise<ScanResult> {
+    async scan(): Promise<ScanResult & { priorityDrive: ScanItem | null }> {
         const items: ScanItem[] = [];
 
         try {
@@ -12,17 +26,7 @@ export class DriveHealth extends BaseModule {
 
             let idCounter = 1;
             for (const disk of diskLayout) {
-                let healthScore = 100;
-                let healthStatus = 'Healthy';
-
-                const status = (disk.smartStatus || 'Ok').toLowerCase();
-                if (status === 'failing' || status === 'bad' || status === 'error') {
-                    healthScore = 20;
-                    healthStatus = 'Failing';
-                } else if (status === 'warning' || (disk.temperature && disk.temperature > 60)) {
-                    healthScore = 60;
-                    healthStatus = 'Watch';
-                }
+                const { healthScore, healthStatus } = assessDrive(disk.smartStatus, disk.temperature);
 
                 items.push({
                     id: `disk_${idCounter++}`,
@@ -36,7 +40,7 @@ export class DriveHealth extends BaseModule {
                         interfaceType: disk.interfaceType,
                         healthScore,
                         healthStatus,
-                        temperature: disk.temperature ? `${disk.temperature}°C` : 'Normal'
+                        temperature: Number.isFinite(disk.temperature) ? `${disk.temperature}°C` : 'Unavailable'
                     }
                 });
             }
@@ -44,7 +48,11 @@ export class DriveHealth extends BaseModule {
             console.error('DriveHealth scan failed:', e);
         }
 
-        return { items, totalBytes: 0 };
+        // Warnings outrank unavailable readings, which outrank confirmed healthy disks.
+        const rank = (item: ScanItem): number => item.metadata.healthScore ?? 80;
+        const priorityDrive = items.reduce<ScanItem | null>((worst, item) =>
+            !worst || rank(item) < rank(worst) ? item : worst, null);
+        return { items, totalBytes: 0, priorityDrive };
     }
 
     async clean(): Promise<CleanResult> {

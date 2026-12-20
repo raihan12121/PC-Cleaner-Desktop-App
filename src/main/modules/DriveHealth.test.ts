@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { DriveHealth } from './DriveHealth';
+import si from 'systeminformation';
+import { assessDrive, DriveHealth } from './DriveHealth';
 
 vi.mock('systeminformation', () => ({
     default: {
@@ -46,6 +47,25 @@ describe('DriveHealth Module', () => {
         const secondary = result.items[1];
         expect(secondary.metadata?.healthScore).toBe(60);
         expect(secondary.metadata?.healthStatus).toBe('Watch');
+    });
+
+    it.each([
+        ['Predicted Failure', 'Failing', 20], ['Degraded', 'Watch', 60],
+        ['Unknown', 'Unavailable', null], ['not supported', 'Unavailable', null],
+        [undefined, 'Unavailable', null], [' Unexpected ', 'Unavailable', null]
+    ])('classifies %s conservatively', (raw, healthStatus, healthScore) => {
+        expect(assessDrive(raw)).toEqual({ healthStatus, healthScore });
+    });
+
+    it('surfaces a failing secondary disk and never rates an empty scan', async () => {
+        const disks = await si.diskLayout();
+        const cleaner = new DriveHealth();
+        vi.mocked(si.diskLayout).mockResolvedValueOnce([disks[0], { ...disks[1], smartStatus: 'Predicted Failure' }]);
+        expect((await cleaner.scan()).priorityDrive?.metadata.healthStatus).toBe('Failing');
+        vi.mocked(si.diskLayout).mockResolvedValueOnce([disks[0], { ...disks[1], temperature: 30, smartStatus: 'Unknown' }]);
+        expect((await cleaner.scan()).priorityDrive?.metadata.healthScore).toBeNull();
+        vi.mocked(si.diskLayout).mockResolvedValueOnce([]);
+        expect((await cleaner.scan()).priorityDrive).toBeNull();
     });
 
     it('clean and rollback throw read-only errors', async () => {
