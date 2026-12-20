@@ -1,4 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
+import * as cron from 'node-cron';
+import { DiskCleaner } from './DiskCleaner';
+import { runMaintenance } from '../maintenance';
 import { Scheduler } from './Scheduler';
 
 const mockDbAll = vi.fn();
@@ -9,6 +12,8 @@ vi.mock('../database/db', () => ({
         })
     })
 }));
+
+vi.mock('../database/queries', () => ({ markScheduleRun: vi.fn() }));
 
 vi.mock('node-cron', () => ({
     validate: vi.fn((expr: string) => expr === '0 2 * * *'),
@@ -43,6 +48,30 @@ describe('Scheduler Module', () => {
 
         const scheduler = new Scheduler();
         await expect(scheduler.loadSchedules()).resolves.toBeUndefined();
+    });
+
+    it('coalesces repeated ticks and skips queued work after disabling', async () => {
+        const scheduler = new Scheduler();
+        mockDbAll.mockReturnValue([{ module: 'DiskCleaner', cron_expr: '0 2 * * *' }]);
+        const scan = vi.spyOn(DiskCleaner.prototype, 'scan').mockResolvedValue({ items: [], totalBytes: 0 });
+        try {
+            await scheduler.loadSchedules();
+            const tick = vi.mocked(cron.schedule).mock.calls.at(-1)?.[1] as () => Promise<void>;
+            const first = tick();
+            expect(tick()).toBe(first);
+            await first;
+            expect(scan).toHaveBeenCalledOnce();
+            await tick();
+            expect(scan).toHaveBeenCalledTimes(2);
+            const blocker = runMaintenance(() => new Promise<void>(resolve => setImmediate(resolve)));
+            const queued = tick();
+            mockDbAll.mockReturnValue([]);
+            await scheduler.loadSchedules();
+            await Promise.all([queued, blocker, tick()]);
+            expect(scan).toHaveBeenCalledTimes(2);
+        } finally {
+            scan.mockRestore();
+        }
     });
 
     it('clean and rollback throw configuration instructions', async () => {

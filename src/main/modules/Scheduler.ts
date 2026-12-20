@@ -18,11 +18,27 @@ export class Scheduler extends BaseModule {
     readonly moduleName = 'Scheduler';
     private jobs: Map<string, cron.ScheduledTask> = new Map();
 
+    private readonly pending = new Map<string, Promise<void>>();
+    private generation = 0;
+
+    private scheduleRun(module: string, generation: number): Promise<void> {
+        if (generation !== this.generation) return Promise.resolve();
+        const existing = this.pending.get(module);
+        if (existing) return existing;
+        const run = runMaintenance(async () => {
+            // The schedule may have been disabled while another operation held the queue.
+            if (generation === this.generation) await this.executeScheduledTask(module);
+        }).finally(() => this.pending.delete(module));
+        this.pending.set(module, run);
+        return run;
+    }
+
     // Load schedules from SQLite and start them
     public async loadSchedules(): Promise<void> {
         const db = getDb();
         const schedules = db.prepare('SELECT * FROM schedules WHERE enabled = 1').all() as ScheduleRow[];
 
+        const generation = ++this.generation;
         // Stop existing
         this.jobs.forEach(job => job.stop());
         this.jobs.clear();
@@ -30,7 +46,7 @@ export class Scheduler extends BaseModule {
         for (const schedule of schedules) {
             if (cron.validate(schedule.cron_expr)) {
                 const task = cron.schedule(schedule.cron_expr, () =>
-                    runMaintenance(() => this.executeScheduledTask(schedule.module))
+                    this.scheduleRun(schedule.module, generation)
                 );
                 this.jobs.set(schedule.module, task);
             }
