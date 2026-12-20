@@ -106,6 +106,26 @@ describe('StorageManager Module', () => {
         }
     });
 
+    it('recalculates folder counts, bytes and rankings after a deletion and rescan', async () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cleaner-rescan-'));
+        try {
+            const folder = path.join(root, 'files');
+            fs.mkdirSync(folder);
+            for (let i = 1; i <= 51; i++) fs.writeFileSync(path.join(folder, i + '.txt'), Buffer.alloc(i));
+            const before = await storageManager.scanLargeFilesAndFolders(root);
+            await storageManager.deleteFile(before.topFiles[0].path);
+            const after = await storageManager.scanLargeFilesAndFolders(before.targetPath);
+            expect(after.totalScannedFiles).toBe(50);
+            expect(after.totalScannedBytes).toBe(1275);
+            expect(after.topFolders[0]).toMatchObject({ fileCount: 50, size: 1275 });
+            expect(after.topFiles).toHaveLength(50);
+            expect(after.topFiles[0].size).toBe(50);
+            expect(after.topFiles[49].size).toBe(1);
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
+
     it('safely deletes file and rejects directories and protected system paths', async () => {
         const tempTestDir = path.join(os.tmpdir(), `pc-cleaner-delete-test-${Date.now()}`);
         fs.mkdirSync(tempTestDir, { recursive: true });

@@ -70,10 +70,10 @@ const Storage: React.FC = () => {
     const { invoke: getDrives, loading: drivesLoading } = useIpc(IPC_CHANNELS.STORAGE_DRIVES_GET);
     const { invoke: openDrive } = useIpc(IPC_CHANNELS.STORAGE_DRIVE_OPEN);
     const { invoke: scanSpace, loading: scanLoading, error: scanError, data: analyzerResult,
-        setData: setAnalyzerResult, clear: clearAnalyzer } = useScan<LargeSpaceResult>(IPC_CHANNELS.STORAGE_LARGE_FILES_SCAN);
+        clear: clearAnalyzer } = useScan<LargeSpaceResult>(IPC_CHANNELS.STORAGE_LARGE_FILES_SCAN);
     const { invoke: scanApps, loading: appsLoading } = useIpc(IPC_CHANNELS.STORAGE_APPS_SCAN);
     const { invoke: revealItem } = useIpc(IPC_CHANNELS.STORAGE_ITEM_REVEAL);
-    const { invoke: deleteFile } = useIpc(IPC_CHANNELS.STORAGE_ITEM_DELETE);
+    const { invoke: deleteFile, loading: deleting } = useIpc(IPC_CHANNELS.STORAGE_ITEM_DELETE);
 
     // Drives state
     const [drives, setDrives] = useState<DriveInfo[]>([]);
@@ -127,6 +127,7 @@ const Storage: React.FC = () => {
     };
 
     const handleDeleteFile = async (file: LargeFileInfo) => {
+        if (!analyzerResult || deleting || scanLoading) return;
         if (!confirm(`Are you sure you want to permanently delete this file?\n\n${file.name}\nSize: ${formatBytes(file.size)}\nPath: ${file.path}`)) {
             return;
         }
@@ -134,15 +135,9 @@ const Storage: React.FC = () => {
         try {
             const res = await deleteFile(file.path);
             if (res && res.success) {
-                setAnalyzerResult(prev => {
-                    if (!prev) return null;
-                    return {
-                        ...prev,
-                        topFiles: prev.topFiles.filter(f => f.id !== file.id),
-                        totalScannedBytes: Math.max(0, prev.totalScannedBytes - file.size)
-                    };
-                });
-                fetchDrives();
+                // The response only contains the top 50 files and 15 folders.
+                // Rescan to refill both rankings and recalculate totals.
+                await Promise.all([handleScanSpace(analyzerResult.targetPath), fetchDrives()]);
             } else {
                 alert(`Failed to delete file: ${res?.error || 'Unknown error'}`);
             }
@@ -318,6 +313,7 @@ const Storage: React.FC = () => {
                                             Open in Explorer
                                         </button>
                                         <button
+                                            disabled={deleting}
                                             onClick={() => {
                                                 setSelectedDrivePath(d.mount || `${d.letter}\\`);
                                                 setActiveTab('analyzer');
@@ -345,6 +341,7 @@ const Storage: React.FC = () => {
                                 Scan Target:
                             </label>
                             <select
+                                disabled={deleting}
                                 value={selectedDrivePath}
                                 onChange={(e) => {
                                     clearAnalyzer();
@@ -362,7 +359,7 @@ const Storage: React.FC = () => {
 
                         <button
                             onClick={() => handleScanSpace()}
-                            disabled={scanLoading}
+                            disabled={scanLoading || deleting}
                             className="px-4 py-2 rounded-xl text-[12px] font-semibold bg-[#0A84FF] hover:bg-blue-600 disabled:opacity-50 text-white transition-all shadow-md shadow-blue-500/20 cursor-pointer flex items-center space-x-2"
                         >
                             {scanLoading ? (
@@ -518,6 +515,7 @@ const Storage: React.FC = () => {
                                                             Reveal
                                                         </button>
                                                         <button
+                                                            disabled={deleting}
                                                             onClick={() => handleDeleteFile(file)}
                                                             className="text-[11px] text-[#FF453A] hover:underline font-semibold cursor-pointer"
                                                         >
