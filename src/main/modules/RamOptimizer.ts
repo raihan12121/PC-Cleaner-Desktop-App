@@ -69,7 +69,7 @@ export class RamOptimizer extends BaseModule {
 
             // System-wide usage may change independently of the working set calls.
             const after = await si.mem().catch((): null => null);
-            const delta = (before.used ?? before.active) - (after?.used ?? after?.active);
+            const delta = after ? (before.used ?? before.active) - (after.used ?? after.active) : 0;
             return {
                 success: true, itemsRemoved: succeeded, skippedCount: failed,
                 bytesFreed: Number.isFinite(delta) ? Math.max(0, delta) : 0

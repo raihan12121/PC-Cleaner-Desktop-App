@@ -1,12 +1,12 @@
 import { BaseModule, ScanItem, ScanResult, CleanResult } from './BaseModule';
 import si from 'systeminformation';
 
-export function assessDrive(raw: unknown, temperature?: number) {
+export function assessDrive(raw: unknown, temperature?: number | null) {
     const status = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
     if (['predicted failure', 'pred fail', 'failed', 'failing', 'bad', 'error', 'critical', 'unhealthy'].includes(status)) {
         return { healthStatus: 'Failing', healthScore: 20 };
     }
-    if (['degraded', 'warning', 'caution'].includes(status) || (Number.isFinite(temperature) && temperature > 60)) {
+    if (['degraded', 'warning', 'caution'].includes(status) || (typeof temperature === 'number' && Number.isFinite(temperature) && temperature > 60)) {
         return { healthStatus: 'Watch', healthScore: 60 };
     }
     if (['ok', 'healthy', 'passed', 'verified'].includes(status)) {

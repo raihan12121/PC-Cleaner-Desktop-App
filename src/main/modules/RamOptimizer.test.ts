@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import si from 'systeminformation';
 import os from 'os';
 import { RamOptimizer } from './RamOptimizer';
 
@@ -56,6 +57,18 @@ describe('RamOptimizer Module', () => {
                 platform.mockRestore();
             }
         });
+
+    it('does not claim a saving if the second measurement fails', async () => {
+        const platform = vi.spyOn(os, 'platform').mockReturnValue('win32');
+        try {
+            output = JSON.stringify({ succeeded: 2, failed: 0 });
+            const baseline = await si.mem();
+            vi.mocked(si.mem).mockResolvedValueOnce(baseline).mockRejectedValueOnce(new Error('unavailable'));
+            expect(await new RamOptimizer().clean()).toMatchObject({ success: true, itemsRemoved: 2, bytesFreed: 0 });
+        } finally {
+            platform.mockRestore();
+        }
+    });
 
     it('reports unsupported platforms', async () => {
         const platform = vi.spyOn(os, 'platform').mockReturnValue('linux');

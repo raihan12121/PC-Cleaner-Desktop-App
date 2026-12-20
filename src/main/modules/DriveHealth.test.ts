@@ -57,6 +57,11 @@ describe('DriveHealth Module', () => {
         expect(assessDrive(raw)).toEqual({ healthStatus, healthScore });
     });
 
+    it('handles missing temperatures without inventing a warning', () => {
+        expect(assessDrive('Ok', null).healthStatus).toBe('Healthy');
+        expect(assessDrive('Unknown', undefined).healthScore).toBeNull();
+    });
+
     it('surfaces a failing secondary disk and never rates an empty scan', async () => {
         const disks = await si.diskLayout();
         const cleaner = new DriveHealth();
