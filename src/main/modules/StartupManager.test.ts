@@ -14,12 +14,13 @@ vi.mock('electron', () => ({
     }
 }));
 
+let removalError: Error | null = null;
 const execCalls: Array<{ file: string; args: string[] }> = [];
 
 vi.mock('child_process', () => ({
     execFile: (file: string, args: string[], callback: (err: Error | null, stdout: string, stderr: string) => void) => {
         execCalls.push({ file, args });
-        callback(null, '', '');
+        callback(removalError, '', '');
     }
 }));
 
@@ -31,6 +32,7 @@ import { StartupManager } from './StartupManager';
 
 describe('StartupManager Module', () => {
     beforeEach(() => {
+        removalError = null;
         execCalls.length = 0;
         if (!fs.existsSync(tempUserData)) {
             fs.mkdirSync(tempUserData, { recursive: true });
@@ -59,6 +61,17 @@ describe('StartupManager Module', () => {
         } finally {
             vi.restoreAllMocks();
         }
+    });
+
+    it('returns a visible failure when PowerShell cannot remove a startup entry', async () => {
+        removalError = new Error('Access denied');
+        const result = await new StartupManager().clean([{
+            id: 'startup_1', name: 'Example', path: 'app.exe', category: 'Registry (HKCU Run)',
+            size: 0, selected: true
+        }]);
+        expect(result).toMatchObject({ success: false, itemsRemoved: 0, skippedCount: 1 });
+        expect(result.error).toContain('No startup entries were removed');
+        expect(execCalls).toHaveLength(1);
     });
 
     it('creates a backup before removing startup items from HKCU Run', async () => {

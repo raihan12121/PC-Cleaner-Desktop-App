@@ -144,7 +144,8 @@ export class StartupManager extends BaseModule {
             itemsRemoved,
             bytesFreed: 0,
             skippedCount,
-            success: itemsRemoved > 0 || items.length === 0
+            success: itemsRemoved > 0,
+            error: itemsRemoved === 0 ? 'No startup entries were removed. Check permissions and refresh the list before retrying.' : undefined
         };
     }
 

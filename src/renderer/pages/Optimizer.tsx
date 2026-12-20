@@ -15,7 +15,7 @@ const Optimizer: React.FC = () => {
     const { invoke: scanRam, loading: ramScanning } = useIpc(IPC_CHANNELS.RAM_INFO);
     const { invoke: optimizeRam, loading: ramOptimizing, error: ramError } = useIpc(IPC_CHANNELS.RAM_OPTIMIZE);
     const { invoke: getStartup, loading: startupScanning } = useIpc(IPC_CHANNELS.STARTUP_SCAN);
-    const { invoke: toggleStartup, error: startupError } = useIpc(IPC_CHANNELS.STARTUP_TOGGLE);
+    const { invoke: toggleStartup, loading: startupChanging } = useIpc(IPC_CHANNELS.STARTUP_TOGGLE);
     const { invoke: rollbackStartup, loading: startupRestoring } = useIpc(IPC_CHANNELS.STARTUP_ROLLBACK);
 
     const [ramUsage, setRamUsage] = useState<number>(0);
@@ -24,6 +24,7 @@ const Optimizer: React.FC = () => {
         itemsRemoved: number; skippedCount: number; bytesFreed: number;
     } | null>(null);
     const [startupItems, setStartupItems] = useState<StartupItem[]>([]);
+    const [startupError, setStartupError] = useState<string | null>(null);
     const [startupScanId, setStartupScanId] = useState<number | null>(null);
     const [restoreSuccess, setRestoreSuccess] = useState<string | null>(null);
 
@@ -67,7 +68,8 @@ const Optimizer: React.FC = () => {
                 return;
             }
             setRestoreSuccess(null);
-            await toggleStartup([{
+            setStartupError(null);
+            const result = await toggleStartup([{
                 id: item.id,
                 name: item.name,
                 path: item.path || '',
@@ -75,8 +77,13 @@ const Optimizer: React.FC = () => {
                 selected: true,
                 size: item.size || 0
             }], startupScanId);
-            fetchStartup();
-        } catch { /* displayed through hook state */ }
+            if (!result?.success || result.itemsRemoved !== 1) {
+                throw new Error(result?.error || 'Startup entry was not removed.');
+            }
+            await fetchStartup();
+        } catch (error) {
+            setStartupError(error instanceof Error ? error.message : String(error));
+        }
     };
 
     const handleRestoreStartup = async () => {
@@ -132,7 +139,7 @@ const Optimizer: React.FC = () => {
                         <div className="flex items-center space-x-2">
                             <button
                                 onClick={handleRestoreStartup}
-                                disabled={startupScanning || startupRestoring}
+                                disabled={startupScanning || startupRestoring || startupChanging}
                                 className="apple-btn-secondary px-3 py-1.5 rounded-lg text-[11px] font-semibold disabled:opacity-50"
                             >
                                 {startupRestoring ? 'Restoring...' : 'Restore Backups'}
@@ -181,6 +188,7 @@ const Optimizer: React.FC = () => {
                                             </div>
                                         </div>
                                         <button
+                                            disabled={startupChanging || startupRestoring}
                                             onClick={() => handleToggleStartup(app)}
                                             className="px-3 py-1 rounded-lg text-[11px] font-semibold text-[#FF453A] bg-[#FF453A]/10 border border-[#FF453A]/20 hover:bg-[#FF453A]/20 transition-all shrink-0"
                                         >
