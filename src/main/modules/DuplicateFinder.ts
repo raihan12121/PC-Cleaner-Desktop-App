@@ -1,3 +1,4 @@
+import { appendScanItems } from './appendScanItems';
 import { BaseModule, ScanItem, ScanResult, CleanResult } from './BaseModule';
 import fs from 'fs';
 import path from 'path';
@@ -58,7 +59,7 @@ export class DuplicateFinder extends BaseModule<DuplicateRestoreResult> {
                 }
                 const fullPath = path.join(dir, entry.name);
                 if (entry.isDirectory()) {
-                    files.push(...await this.walkDir(fullPath, maxDepth, currentDepth + 1));
+                    appendScanItems(files, await this.walkDir(fullPath, maxDepth, currentDepth + 1));
                 } else {
                     files.push(fullPath);
                 }

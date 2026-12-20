@@ -1,3 +1,4 @@
+import { appendScanItems } from './appendScanItems';
 import { BaseModule, ScanItem, ScanResult, CleanResult } from './BaseModule';
 import { app } from 'electron';
 import path from 'path';
@@ -133,7 +134,7 @@ export class DiskCleaner extends BaseModule {
                 try {
                     if (entry.isDirectory()) {
                         const subItems = await this.walkDir(fullPath, category, scheduled, maxDepth, currentDepth + 1);
-                        items.push(...subItems);
+                        appendScanItems(items, subItems);
                     } else {
                         const stat = await fs.promises.lstat(fullPath);
                         if (!eligibleForCleanup(entry.name, stat, scheduled)) continue;
@@ -254,7 +255,7 @@ export class DiskCleaner extends BaseModule {
         );
 
         for (const list of results) {
-            items.push(...list);
+            appendScanItems(items, list);
         }
 
         // Scan Recycle Bin unless excluded
