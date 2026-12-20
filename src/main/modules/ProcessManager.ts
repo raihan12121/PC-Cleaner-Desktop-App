@@ -1,7 +1,21 @@
 import { exec, execFile } from 'child_process';
 import si from 'systeminformation';
 
+const protectedNames = new Set([
+    'system', 'registry', 'smss', 'csrss', 'wininit', 'services', 'lsass', 'lsaiso', 'winlogon',
+    'svchost', 'dwm', 'fontdrvhost', 'secure system', 'memory compression', 'sihost', 'explorer',
+    'taskhostw', 'logonui', 'msmpeng', 'securityhealthservice', 'systemd', 'launchd', 'init'
+]);
+
+function isProtected(pid: number, name: string, user?: string) {
+    return pid <= 4 || pid === process.pid || !name ||
+        protectedNames.has(name.toLowerCase().replace(/\.exe$/, '')) ||
+        /(?:^|\\)(system|local service|network service|root)$/i.test(user ?? '');
+}
+
 export interface ProcessDetails {
+    started: string;
+    canTerminate: boolean;
     pid: number;
     name: string;
     windowTitle?: string;
@@ -47,6 +61,8 @@ export class ProcessManager {
 
             results.push({
                 pid: proc.pid,
+                started: proc.started,
+                canTerminate: !!proc.started && !isProtected(proc.pid, proc.name, winInfo?.user || proc.user),
                 name: proc.name,
                 windowTitle: winInfo?.windowTitle && winInfo.windowTitle !== 'N/A' ? winInfo.windowTitle : undefined,
                 cpu: Number(Math.max(0, proc.cpu || 0).toFixed(1)),
@@ -112,34 +128,41 @@ export class ProcessManager {
     /**
      * Terminate / End task a specific process by PID
      */
-    async killProcess(pid: number): Promise<{ success: boolean }> {
-        if (!pid || pid <= 4) {
-            throw new Error('Cannot terminate critical system process.');
-        }
+    async killProcess(pid: number, started?: string, name?: string): Promise<{ success: boolean }> {
+        if (!Number.isSafeInteger(pid) || pid <= 4) throw new Error('Cannot terminate critical system process.');
+        if (pid === process.pid) throw new Error('Cannot terminate the current application process.');
+        if (!started || !name || isProtected(pid, name)) throw new Error('Protected or unidentified process.');
 
-        // Safety check: protect current Electron application process
-        if (pid === process.pid) {
-            throw new Error('Cannot terminate the current application process.');
+        const live = (await si.processes()).list.find(proc => proc.pid === pid);
+        if (!live || live.started !== started || live.name !== name || isProtected(pid, live.name, live.user)) {
+            throw new Error('Process exited, changed or is protected. Refresh the list.');
         }
 
         if (process.platform === 'win32') {
-            return new Promise((resolve, reject) => {
-                execFile('taskkill.exe', ['/F', '/T', '/PID', String(pid)], { timeout: 5000 }, (err) => {
-                    if (err) {
-                        try {
-                            process.kill(pid, 'SIGTERM');
-                            resolve({ success: true });
-                        } catch (killErr) {
-                            reject(new Error(`Failed to terminate process ${pid}: ${err.message || killErr}`));
-                        }
-                    } else {
-                        resolve({ success: true });
+            // Hold the process handle during the final identity check. Never retry with a bare PID.
+            const script = `
+                $ErrorActionPreference = 'Stop'
+                $target = Get-Process -Id ${pid}
+                try {
+                    $null = $target.Handle
+                    if ($target.SessionId -eq 0 -or $target.SessionId -ne (Get-Process -Id $PID).SessionId -or
+                        $target.StartTime.ToString('yyyy-MM-dd HH:mm:ss') -ne $env:PC_EXPECTED_START -or
+                        ($target.ProcessName + '.exe') -ne $env:PC_EXPECTED_NAME) {
+                        throw 'Process identity or session changed.'
                     }
-                });
+                    $target.Kill()
+                    if (!$target.WaitForExit(3000)) { throw 'Process did not exit.' }
+                } finally { $target.Dispose() }
+            `;
+            await new Promise<void>((resolve, reject) => {
+                execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
+                    timeout: 8000,
+                    env: { ...process.env, PC_EXPECTED_START: started, PC_EXPECTED_NAME: name }
+                }, err => err ? reject(err) : resolve());
             });
         } else {
             process.kill(pid, 'SIGTERM');
-            return { success: true };
         }
+        return { success: true };
     }
 }

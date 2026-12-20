@@ -264,10 +264,11 @@ export function registerIpcHandlers() {
         }
     });
 
-    ipcMain.handle(IPC_CHANNELS.PROCESS_KILL, async (_event, pid: unknown) => {
+    ipcMain.handle(IPC_CHANNELS.PROCESS_KILL, async (_event, pid: unknown, started: unknown, name: unknown) => {
         try {
             if (typeof pid !== 'number' || !Number.isSafeInteger(pid) || pid <= 4) return { error: 'Invalid process PID' };
-            return await processManager.killProcess(pid);
+            if (typeof started !== 'string' || typeof name !== 'string') return { error: 'Missing process identity.' };
+            return await processManager.killProcess(pid, started, name);
         } catch (e) {
             return { error: String(e) };
         }

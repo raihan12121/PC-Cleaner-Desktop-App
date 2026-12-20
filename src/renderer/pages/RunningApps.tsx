@@ -2,18 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { useIpc } from '../hooks/useIpc';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
 
-interface ProcessDetails {
-    pid: number;
-    name: string;
-    windowTitle?: string;
-    cpu: number;
-    memRss: number;
-    memMb: number;
-    user?: string;
-    path?: string;
-    isApp: boolean;
-    status: string;
-}
+import type { ProcessDetails } from '../../main/modules/ProcessManager';
 
 const RunningApps: React.FC = () => {
     const { invoke: getProcesses, loading } = useIpc(IPC_CHANNELS.PROCESSES_GET);
@@ -50,14 +39,14 @@ const RunningApps: React.FC = () => {
 
     const handleEndTask = async (proc: ProcessDetails) => {
         const displayName = proc.windowTitle || proc.name;
-        if (!confirm(`Are you sure you want to terminate "${displayName}" (PID: ${proc.pid})?`)) {
+        if (!confirm(`End only "${displayName}" (PID ${proc.pid})? Unsaved work may be lost. Child processes will not be targeted.`)) {
             return;
         }
 
         try {
-            const res = await killProcess(proc.pid);
+            const res = await killProcess(proc.pid, proc.started, proc.name);
             if (res && res.success) {
-                setProcesses(prev => prev.filter(p => p.pid !== proc.pid));
+                setProcesses(prev => prev.filter(p => p.pid !== proc.pid || p.started !== proc.started));
                 setFeedbackMessage(`Terminated "${displayName}" (PID: ${proc.pid})`);
                 setTimeout(() => setFeedbackMessage(null), 3000);
             } else {
@@ -278,8 +267,10 @@ const RunningApps: React.FC = () => {
                                     </td>
                                     <td className="px-3 py-3 text-right">
                                         <button
+                                            disabled={!proc.canTerminate}
+                                            title={proc.canTerminate ? 'End this process' : 'Protected or unidentified process'}
                                             onClick={() => handleEndTask(proc)}
-                                            className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#FF453A]/10 hover:bg-[#FF453A] text-[#FF453A] hover:text-white transition-colors cursor-pointer"
+                                            className="disabled:opacity-40 disabled:cursor-not-allowed px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-[#FF453A]/10 hover:bg-[#FF453A] text-[#FF453A] hover:text-white transition-colors cursor-pointer"
                                         >
                                             End Task
                                         </button>
