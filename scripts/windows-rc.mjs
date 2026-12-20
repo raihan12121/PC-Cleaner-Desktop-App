@@ -42,7 +42,10 @@ async function uninstall(v) {
     run(updater, '--uninstall', '--silent');
     await delay(3000);
     const remaining = existsSync(root) ? readdirSync(root) : [];
-    console.log('Uninstall state', { remaining, registered: registered(), shortcuts: shortcuts() });
+    const files = existsSync(root) ? readdirSync(root, { recursive: true }) : [];
+    console.log('Uninstall state', { remaining, files: files.slice(0, 16), registered: registered(), shortcuts: shortcuts() });
+    const log = join(env.LOCALAPPDATA, 'SquirrelTemp', 'SquirrelSetup.log');
+    if (existsSync(log)) console.log(readFileSync(log, 'utf8').slice(-1500));
     assert(!registered(), 'Apps & Features entry remains');
     assert(!shortcuts(), 'PC Cleaner shortcuts remain');
     assert(!existsSync(exe(v)) && !existsSync(exe('1.0.6')), 'Installed application remains');

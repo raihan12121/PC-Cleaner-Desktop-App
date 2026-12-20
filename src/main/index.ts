@@ -5,16 +5,6 @@ import started from 'electron-squirrel-startup';
 import { initDatabase } from './database/db';
 import { registerIpcHandlers } from './ipc/handlers';
 
-// Handle creating/removing shortcuts on Windows when installing/uninstalling.
-if (started) {
-  app.quit();
-}
-
-// Ensure Windows Taskbar registers the application icon and groups properly
-if (process.platform === 'win32') {
-  app.setAppUserModelId('com.squirrel.pc_cleaner.PCCleaner');
-}
-
 let mainWindow: BrowserWindow | null = null;
 
 const getAppIcon = () => {
@@ -98,33 +88,41 @@ const createWindow = (): void => {
   }
 };
 
-app.whenReady().then(() => {
-  try {
-    // Initialize SQLite database
-    initDatabase();
-
-    // Register IPC handlers
-    const stopBackgroundTasks = registerIpcHandlers();
-    app.once('before-quit', stopBackgroundTasks);
-
-    createWindow();
-  } catch (error) {
-    console.error('Failed to initialize application:', error);
-    app.quit();
+// The Squirrel helper quits after Update.exe finishes managing shortcuts.
+// Starting the UI or quitting early here can interrupt that command.
+if (!started) {
+  if (process.platform === 'win32') {
+    app.setAppUserModelId('com.squirrel.pc_cleaner.PCCleaner');
   }
-});
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
+  app.whenReady().then(() => {
+    try {
+      // Initialize SQLite database
+      initDatabase();
 
-app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    createWindow();
-  }
-});
+      // Register IPC handlers
+      const stopBackgroundTasks = registerIpcHandlers();
+      app.once('before-quit', stopBackgroundTasks);
+
+      createWindow();
+    } catch (error) {
+      console.error('Failed to initialize application:', error);
+      app.quit();
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow();
+    }
+  });
+}
 
 // Type declarations for Vite plugin
 declare const MAIN_WINDOW_VITE_DEV_SERVER_URL: string;
