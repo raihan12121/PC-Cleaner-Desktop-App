@@ -22,7 +22,7 @@ export interface CleanResult {
     error?: string;
 }
 
-export abstract class BaseModule {
+export abstract class BaseModule<RestoreResult = void> {
     /**
      * The display name of the module
      */
@@ -48,5 +48,5 @@ export abstract class BaseModule {
      * Restores the system to the state before the last clean() operation
      * If a module does not support rollback, it should throw an error or do nothing
      */
-    abstract rollback(): Promise<void>;
+    abstract rollback(): Promise<RestoreResult>;
 }

@@ -9,7 +9,13 @@ import { logRestorePoint } from '../database/queries';
 
 const execFileAsync = promisify(execFile);
 
-export class RegistryCleaner extends BaseModule {
+export interface RegistryRestoreResult {
+    total: number;
+    restored: number;
+    failures: { file: string; reason: string }[];
+}
+
+export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
     readonly moduleName = 'RegistryCleaner';
 
     private isWindows(): boolean {
@@ -187,8 +193,8 @@ export class RegistryCleaner extends BaseModule {
         };
     }
 
-    async rollback(): Promise<void> {
-        if (!this.isWindows()) return;
+    async rollback(): Promise<RegistryRestoreResult> {
+        if (!this.isWindows()) throw new Error('Registry restore requires Windows.');
         const backupRoot = path.join(app.getPath('userData'), 'restore', 'registry');
         if (!fs.existsSync(backupRoot)) {
             throw new Error('No registry backups found to restore.');
@@ -207,16 +213,7 @@ export class RegistryCleaner extends BaseModule {
                 throw new Error('No registry backup files found in latest session.');
             }
 
-            // Restore ALL .reg files in the batch session
-            for (const file of files) {
-                const regFilePath = path.join(latestSessionDir, file);
-                try {
-                    await execFileAsync('reg.exe', ['import', regFilePath]);
-                } catch (importErr) {
-                    console.error(`Failed to import registry backup file ${regFilePath}:`, importErr);
-                }
-            }
-            return;
+            return this.importFiles(latestSessionDir, files);
         }
 
         // Fallback for older flat backups
@@ -225,7 +222,23 @@ export class RegistryCleaner extends BaseModule {
             throw new Error('No registry backups found to restore.');
         }
 
-        const latestBackup = path.join(backupRoot, legacyFiles[0]);
-        await execFileAsync('reg.exe', ['import', latestBackup]);
+        return this.importFiles(backupRoot, [legacyFiles[0]]);
+    }
+
+    private async importFiles(directory: string, files: string[]): Promise<RegistryRestoreResult> {
+        const failures: RegistryRestoreResult['failures'] = [];
+        for (const file of files) {
+            try {
+                await execFileAsync('reg.exe', ['import', path.join(directory, file)]);
+            } catch (err) {
+                failures.push({ file, reason: String(err) });
+            }
+        }
+        const restored = files.length - failures.length;
+        if (!restored) {
+            throw new Error(`No registry files restored (0 of ${files.length}). ` +
+                failures.map(f => f.file + ' - ' + f.reason).join('\n'));
+        }
+        return { total: files.length, restored, failures };
     }
 }

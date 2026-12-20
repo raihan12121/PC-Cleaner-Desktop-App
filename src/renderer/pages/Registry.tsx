@@ -1,3 +1,4 @@
+import type { RegistryRestoreResult } from '../../main/modules/RegistryCleaner';
 import React, { useState } from 'react';
 import { useIpc } from '../hooks/useIpc';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
@@ -62,9 +63,15 @@ const Registry: React.FC = () => {
     const handleRollback = async () => {
         if (confirm('Restore the most recent registry backup?')) {
             try {
-                await rollbackRegistry();
-                setRollbackMessage('Latest registry backup was successfully restored.');
-                handleScan();
+                setRollbackMessage(null);
+                const result: RegistryRestoreResult = await rollbackRegistry();
+                const status = `Restored ${result.restored} of ${result.total} registry files.`;
+                if (result.failures.length) {
+                    alert([status, ...result.failures.map(f => f.file + ' - ' + f.reason)].join('\n'));
+                }
+                setCleanSummary(null);
+                setRollbackMessage(status);
+                void startScan().catch(() => { /* Scan errors are displayed separately. */ });
             } catch (e: any) {
                 alert('Rollback failed: ' + (e?.message || e));
             }

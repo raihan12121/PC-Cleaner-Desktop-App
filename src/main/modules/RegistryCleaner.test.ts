@@ -112,6 +112,19 @@ describe('RegistryCleaner Module', () => {
         expect(importCalls.length).toBe(3);
     });
 
+    it.each([1, 2])('reports %i failed registry imports and attempts every file', async count => {
+        const dir = path.join(tempUserData, 'restore', 'registry', 'session_1000');
+        fs.mkdirSync(dir, { recursive: true });
+        for (const file of ['reg_1.reg', 'reg_2.reg']) fs.writeFileSync(path.join(dir, file), 'backup');
+        mockExecError = (_, args) => count === 2 || args[1].endsWith('reg_1.reg') ? new Error('denied') : null;
+        const result = new RegistryCleaner().rollback();
+        if (count === 2) await expect(result).rejects.toThrow(/0 of 2.*denied/);
+        else await expect(result).resolves.toMatchObject({
+            total: 2, restored: 1, failures: [{ file: 'reg_1.reg', reason: 'Error: denied' }]
+        });
+        expect(execHistory).toHaveLength(2);
+    });
+
     it('skips dangerous or invalid registry paths outside permitted uninstall keys', async () => {
         const cleaner = new RegistryCleaner();
         vi.spyOn(cleaner as any, 'isWindows').mockReturnValue(true);
