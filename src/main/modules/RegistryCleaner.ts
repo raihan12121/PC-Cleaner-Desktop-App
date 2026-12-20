@@ -9,6 +9,35 @@ import { logRestorePoint } from '../database/queries';
 
 const execFileAsync = promisify(execFile);
 
+// Only consider a missing installation on a ready local disk with a missing,
+// unambiguously identified uninstaller beneath that installation.
+async function orphanEvidence(location: unknown, command: unknown): Promise<string | null> {
+    if (typeof location !== 'string' || typeof command !== 'string') return null;
+    const dir = location.trim().replace(/^"([^"]+)"$/, '$1').replace(/[\\/]+$/, '');
+    const match = /^(?:"([^"]+\.exe)"|([^\s"]+\.exe))(?:\s|$)/i.exec(command.trim());
+    if (!match || !/^[A-Za-z]:\\.+/.test(dir)) return null;
+    const exe = match[1] || match[2];
+    if (!/^[A-Za-z]:\\/.test(exe) || /[%*?]/.test(dir + exe) ||
+        path.win32.basename(exe).toLowerCase() === 'msiexec.exe') return null;
+    const relative = path.win32.relative(dir, exe);
+    if (!relative || relative.startsWith('..') || path.win32.isAbsolute(relative)) return null;
+    try {
+        const parent = path.dirname(dir);
+        if (!(await fs.promises.stat(parent)).isDirectory()) return null;
+        // An unavailable parent, denied access or an existing junction is inconclusive.
+        await fs.promises.access(parent, fs.constants.R_OK);
+    } catch { return null; }
+    for (const file of [dir, exe]) {
+        try {
+            await fs.promises.lstat(file);
+            return null;
+        } catch (err) {
+            if ((err as NodeJS.ErrnoException).code !== 'ENOENT') return null;
+        }
+    }
+    return JSON.stringify([dir, command]);
+}
+
 export interface RegistryRestoreResult {
     total: number;
     restored: number;
@@ -30,7 +59,6 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
         const items: ScanItem[] = [];
 
         // PowerShell script to enumerate HKLM, WOW6432Node, and HKCU Uninstall keys
-        // Sanitize path (trim quotes, trailing slashes) and check secondary indicators (UninstallString)
         const psScript = `
       $paths = @(
           "HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
@@ -49,30 +77,17 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
                   $props = Get-ItemProperty -LiteralPath $key.PSPath -ErrorAction SilentlyContinue
                   if (!$props) { continue }
 
-                  $installLocation = $props.InstallLocation
-                  if ($installLocation -and $installLocation.Trim()) {
-                      $cleanLoc = $installLocation.Trim('"', "'", ' ').TrimEnd('\\', '/')
-                      if ($cleanLoc.Length -gt 0 -and !(Test-Path -LiteralPath $cleanLoc)) {
-                          # Secondary check: verify if UninstallString points to a real executable
-                          $hasValidUninstaller = $false
-                          $uninstallString = $props.UninstallString
-                          if ($uninstallString -and $uninstallString.Trim()) {
-                              $cleanUninst = $uninstallString.Trim('"', "'", ' ')
-                              if ($cleanUninst -match '^([^"]+?\\.exe)') {
-                                  $cleanUninst = $matches[1]
-                              }
-                              if ($cleanUninst -match '^(?i)msiexec(\\.exe)?$' -or (Test-Path -LiteralPath $cleanUninst) -or (Get-Command -Name $cleanUninst -ErrorAction SilentlyContinue)) {
-                                  $hasValidUninstaller = $true
-                              }
-                          }
-
-                          if (!$hasValidUninstaller) {
-                              $orphans += [PSCustomObject]@{
-                                  Path = $key.Name
-                                  DisplayName = $props.DisplayName
-                              }
-                          }
-                      }
+                  if ($props.WindowsInstaller -or $props.SystemComponent -or $props.ParentKeyName -or
+                      $props.QuietUninstallString -or !$props.InstallLocation -or !$props.UninstallString) { continue }
+                  $dir = [Environment]::ExpandEnvironmentVariables($props.InstallLocation).Trim().Trim('"')
+                  if ($dir -notmatch '^[A-Za-z]:\\\\') { continue }
+                  $drive = [System.IO.DriveInfo]::new($dir.Substring(0, 1))
+                  if (!$drive.IsReady -or $drive.DriveType -ne 'Fixed') { continue }
+                  $orphans += [PSCustomObject]@{
+                      Path = $key.Name
+                      DisplayName = $props.DisplayName
+                      Location = $dir
+                      Command = [Environment]::ExpandEnvironmentVariables($props.UninstallString)
                   }
               } catch {
                   # Ignore inaccessible registry keys
@@ -100,6 +115,8 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
 
                 for (const orphan of orphans) {
                     if (!orphan || !orphan.Path) continue;
+                    const evidence = await orphanEvidence(orphan.Location, orphan.Command);
+                    if (!evidence) continue;
                     const normalizedPath = String(orphan.Path).trim();
                     if (seenPaths.has(normalizedPath.toLowerCase())) continue;
                     seenPaths.add(normalizedPath.toLowerCase());
@@ -110,12 +127,13 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
                         name: orphan.DisplayName || path.basename(normalizedPath),
                         size: 0,
                         category: 'Orphaned Installers',
-                        selected: true
+                        selected: false,
+                        metadata: { evidence }
                     });
                 }
             }
         } catch (e) {
-            console.error('Registry scan failed:', e);
+            throw new Error('Registry scan failed. ' + String(e));
         }
 
         return { items, totalBytes: 0 };
@@ -126,6 +144,7 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
             return { itemsRemoved: 0, bytesFreed: 0, success: true };
         }
 
+        const current = new Map((await this.scan()).items.map(i => [i.path, i]));
         let itemsRemoved = 0;
         let skippedCount = 0;
 
@@ -141,8 +160,10 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
         const validPathRegex = /^HKEY_(LOCAL_MACHINE|CURRENT_USER)\\Software\\(WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\Uninstall\\[^\\]+$/i;
 
         for (const item of items) {
-            if (!validPathRegex.test(item.path)) {
-                console.warn(`Skipping invalid registry cleanup path: ${item.path}`);
+            const candidate = current.get(item.path);
+            if (!validPathRegex.test(item.path) || !candidate || candidate.name !== item.name ||
+                !item.metadata?.evidence || candidate.metadata.evidence !== item.metadata.evidence) {
+                console.warn(`Skipping invalid or changed registry candidate: ${item.path}`);
                 skippedCount++;
                 continue;
             }
@@ -189,7 +210,7 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
             bytesFreed: 0,
             skippedCount,
             success: itemsRemoved > 0 || items.length === 0,
-            error: skippedCount > 0 ? `${skippedCount} registry key(s) could not be removed (Administrator rights may be required).` : undefined
+            error: skippedCount > 0 ? `${skippedCount} registry key(s) could not be removed (changed entries or insufficient permissions).` : undefined
         };
     }
 

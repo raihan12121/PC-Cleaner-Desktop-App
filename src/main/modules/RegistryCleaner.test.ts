@@ -14,14 +14,15 @@ vi.mock('electron', () => ({
     }
 }));
 
+let rows: unknown[] = [];
 const execHistory: Array<{ file: string; args: string[] }> = [];
 let mockExecError: ((file: string, args: string[]) => Error | null) | null = null;
 
 vi.mock('child_process', () => ({
-    execFile: (file: string, args: string[], callback: (err: Error | null, stdout: string, stderr: string) => void) => {
+    execFile: (file: string, args: string[], callback: (err: Error | null, stdout: { stdout: string }, stderr: string) => void) => {
         execHistory.push({ file, args });
         const err = mockExecError ? mockExecError(file, args) : null;
-        callback(err, '', '');
+        callback(err, { stdout: JSON.stringify(rows) }, '');
     }
 }));
 
@@ -33,6 +34,7 @@ import { RegistryCleaner } from './RegistryCleaner';
 
 describe('RegistryCleaner Module', () => {
     beforeEach(() => {
+        rows = [];
         execHistory.length = 0;
         mockExecError = null;
         if (!fs.existsSync(tempUserData)) {
@@ -42,6 +44,32 @@ describe('RegistryCleaner Module', () => {
 
     afterEach(() => {
         fs.rmSync(tempUserData, { recursive: true, force: true });
+    });
+
+    it('excludes uncertain installers and rechecks candidates before export', async () => {
+        const dir = path.join(tempUserData, 'Example Software');
+        const key = 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Example';
+        const row = { Path: key, DisplayName: 'Example', Location: dir, Command: '"' + path.join(dir, 'remove.exe') + '" /s' };
+        const cleaner = new RegistryCleaner();
+        for (const other of [
+            { Command: 'MsiExec.exe /X {example}' }, { Command: '' }, { Command: 'remove.exe' },
+            { Command: '"' + path.join(tempUserData, 'outside.exe') + '"' },
+            { Location: path.join(dir, 'missing'), Command: '"' + path.join(dir, 'missing', 'app.exe') + '"' }
+        ]) {
+            rows = [{ ...row, ...other }];
+            expect((await cleaner.scan()).items).toHaveLength(0);
+        }
+        rows = [row];
+        const access = vi.spyOn(fs.promises, 'access').mockRejectedValueOnce(new Error('access denied'));
+        expect((await cleaner.scan()).items).toHaveLength(0);
+        access.mockRestore();
+        const { items } = await cleaner.scan();
+        expect(items).toHaveLength(1);
+        expect(items[0].selected).toBe(false);
+        fs.mkdirSync(dir);
+        const result = await cleaner.clean([{ ...items[0], selected: true }]);
+        expect(result.skippedCount).toBe(1);
+        expect(execHistory.some(h => h.file === 'reg.exe')).toBe(false);
     });
 
     it('cleans multiple valid registry keys and groups them in a session backup with manifest', async () => {
@@ -75,7 +103,9 @@ describe('RegistryCleaner Module', () => {
             }
         ];
 
-        const result = await cleaner.clean(items);
+        const candidates = items.map(i => ({ ...i, metadata: { evidence: i.name } }));
+        vi.spyOn(cleaner, 'scan').mockResolvedValue({ items: candidates, totalBytes: 0 });
+        const result = await cleaner.clean(candidates);
         expect(result.success).toBe(true);
         expect(result.itemsRemoved).toBe(3);
 
@@ -163,7 +193,10 @@ describe('RegistryCleaner Module', () => {
             selected: true
         };
 
-        const result = await cleaner.clean([item]);
+        const candidate = { ...item, metadata: { evidence: item.name } };
+        vi.spyOn(cleaner, 'scan').mockResolvedValue({ items: [candidate], totalBytes: 0 });
+        const result = await cleaner.clean([candidate]);
+        expect(execHistory.some(h => h.args[0] === 'export')).toBe(true);
         expect(result.itemsRemoved).toBe(0);
         expect(result.skippedCount).toBe(1);
 

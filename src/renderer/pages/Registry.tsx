@@ -94,7 +94,7 @@ const Registry: React.FC = () => {
             <div className="flex justify-between items-center mb-6 shrink-0">
                 <div>
                     <h1 className="text-2xl font-bold text-white tracking-tight">System Integrity & Registry</h1>
-                    <p className="text-[13px] text-[#86868B] mt-0.5">Repair orphaned application references and invalid system entries</p>
+                    <p className="text-[13px] text-[#86868B] mt-0.5">Review possible leftover uninstall entries on local drives</p>
                 </div>
                 <div className="flex items-center space-x-3">
                     <button
@@ -169,7 +169,7 @@ const Registry: React.FC = () => {
                         </div>
                         <h2 className="text-[17px] font-semibold text-white mb-1">Audit Registry Integrity</h2>
                         <p className="text-[13px] text-[#86868B] max-w-sm text-center">
-                            Locate orphaned uninstall strings and missing file associations with automatic safe backups.
+                            Review entries whose installation folder and uninstaller are both missing.
                         </p>
                     </div>
                 )}
@@ -190,7 +190,7 @@ const Registry: React.FC = () => {
                                     <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clipRule="evenodd" />
                                 </svg>
                                 <p className="text-[13px] font-semibold">Registry is Clean</p>
-                                <p className="text-[11px] text-[#86868B] mt-0.5">No orphaned entries detected.</p>
+                                <p className="text-[11px] text-[#86868B] mt-0.5">No matching cleanup candidates found.</p>
                             </div>
                         ) : (
                             <div className="space-y-1.5">
