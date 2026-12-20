@@ -64,6 +64,25 @@ describe('DiskCleaner Module', () => {
             expect(result.recycleBinSkipped).toBe(mode !== 'confirmed');
         });
 
+    it('awaits pruning only emptied parents of removed files and protects the temp root', async () => {
+        const root = os.tmpdir();
+        const touched = path.join(root, 'cleaned');
+        const unrelated = path.join(root, 'unrelated');
+        const nested = path.join(root, 'busy', 'empty-child');
+        for (const dir of [touched, unrelated, nested]) fs.mkdirSync(dir, { recursive: true });
+        for (const dir of [root, touched, path.dirname(nested)]) fs.writeFileSync(path.join(dir, 'old.tmp'), 'x');
+        const cleaner = new DiskCleaner();
+        const { items } = await cleaner.scan({ excludeRecycleBin: true });
+        const calls = vi.spyOn(fs.promises, 'rmdir');
+        await cleaner.clean(items);
+        expect(fs.existsSync(touched)).toBe(false);
+        expect(fs.existsSync(unrelated)).toBe(true);
+        expect(fs.existsSync(nested)).toBe(true);
+        expect(calls.mock.calls.map(([dir]) => dir)).toEqual(expect.arrayContaining([touched, path.dirname(nested)]));
+        expect(calls).toHaveBeenCalledTimes(2);
+        calls.mockRestore();
+    });
+
     it('enforces ages on scan and cleanup, skips lock files and rechecks changed files', async () => {
         const cleaner = new DiskCleaner();
         const target = path.join(os.tmpdir(), 'test.tmp');

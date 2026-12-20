@@ -6,7 +6,7 @@ import os from 'os';
 import crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { assertSafeFileInRoots, canonicalizePath } from '../validation';
+import { assertSafeFileInRoots, canonicalizePath, isPathWithin } from '../validation';
 
 const execFileAsync = promisify(execFile);
 
@@ -344,24 +344,16 @@ export class DiskCleaner extends BaseModule {
         }
     }
 
-    private async pruneEmptyDirs(dir: string, maxDepth = 4, currentDepth = 0): Promise<void> {
-        if (currentDepth > maxDepth || !fs.existsSync(dir)) return;
-        try {
-            const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-            for (const entry of entries) {
-                if (entry.isSymbolicLink()) continue;
-                if (entry.isDirectory()) {
-                    const subDir = path.join(dir, entry.name);
-                    await this.pruneEmptyDirs(subDir, maxDepth, currentDepth + 1);
-                    try {
-                        await fs.promises.rmdir(subDir);
-                    } catch {
-                        // Directory is not empty or locked
-                    }
-                }
-            }
-        } catch {
-            // ignore
+    private async pruneEmptyDirs(touched: Set<string>, roots: string[]): Promise<void> {
+        const temp = [os.tmpdir()];
+        try { temp.push(app.getPath('temp')); } catch { /* Use the OS temp directory. */ }
+        const protectedRoots = new Set(roots.map(canonicalizePath));
+        for (const dir of [...touched].sort((a, b) => b.length - a.length)) {
+            if (protectedRoots.has(canonicalizePath(dir)) || !temp.some(root => isPathWithin(dir, root))) continue;
+            try {
+                // Never recurse into siblings or children. rmdir refuses nonempty folders.
+                if ((await fs.promises.lstat(dir)).isDirectory()) await fs.promises.rmdir(dir);
+            } catch { /* Keep busy, missing or nonempty directories. */ }
         }
     }
 
@@ -495,6 +487,8 @@ export class DiskCleaner extends BaseModule {
             });
         }
 
+        await this.pruneEmptyDirs(touchedDirs, allowedRoots);
+
         // Final 100% progress
         options?.onProgress?.({
             processed: total,
@@ -507,17 +501,6 @@ export class DiskCleaner extends BaseModule {
             itemsRemoved,
             skippedCount
         });
-
-        // Prune empty subdirectories in cleaned locations asynchronously in the background
-        const pruneRoots: string[] = [];
-        try {
-            pruneRoots.push(app.getPath('temp'));
-        } catch { /* ignore */ }
-        if (os.tmpdir()) pruneRoots.push(os.tmpdir());
-
-        for (const root of pruneRoots) {
-            this.pruneEmptyDirs(root).catch(() => { /* ignore */ });
-        }
 
         return {
             itemsRemoved,
