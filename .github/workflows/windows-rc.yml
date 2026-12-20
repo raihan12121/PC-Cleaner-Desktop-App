@@ -1,0 +1,40 @@
+name: Windows release candidate
+on:
+  workflow_dispatch:
+  push:
+    branches: [codex/rc-windows]
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit
+      - run: npm test
+      - run: npm run lint
+      - run: npm run typecheck
+      - name: Build candidate
+        run: npm run make
+      - uses: actions/checkout@v4
+        with:
+          ref: b5aebab436d412f578c8c083f87cbb314637a1a9
+          path: baseline
+          persist-credentials: false
+      - name: Build 1.0.6
+        working-directory: baseline
+        run: |
+          npm ci --no-audit
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          npm run make
+      - name: Clean install, uninstall, upgrade and recovery
+        run: node scripts/windows-rc.mjs
