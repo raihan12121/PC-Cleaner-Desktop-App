@@ -145,23 +145,20 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
         }
 
         const current = new Map((await this.scan()).items.map(i => [i.path, i]));
-        let itemsRemoved = 0;
+        const removed: ScanItem[] = [];
         let skippedCount = 0;
 
         // 1. Create a dedicated session directory for this cleanup batch
         const timestamp = Date.now();
         const backupRoot = path.join(app.getPath('userData'), 'restore', 'registry');
-        const sessionDir = path.join(backupRoot, `session_${timestamp}`);
-
-        if (!fs.existsSync(sessionDir)) {
-            await fs.promises.mkdir(sessionDir, { recursive: true });
-        }
+        await fs.promises.mkdir(backupRoot, { recursive: true });
+        const sessionDir = await fs.promises.mkdtemp(path.join(backupRoot, `session_${timestamp}_`));
 
         const validPathRegex = /^HKEY_(LOCAL_MACHINE|CURRENT_USER)\\Software\\(WOW6432Node\\)?Microsoft\\Windows\\CurrentVersion\\Uninstall\\[^\\]+$/i;
 
         for (const item of items) {
             const candidate = current.get(item.path);
-            if (!validPathRegex.test(item.path) || !candidate || candidate.name !== item.name ||
+            if (!/^reg_[a-z0-9_]+$/i.test(item.id) || !validPathRegex.test(item.path) || !candidate || candidate.name !== item.name ||
                 !item.metadata?.evidence || candidate.metadata.evidence !== item.metadata.evidence) {
                 console.warn(`Skipping invalid or changed registry candidate: ${item.path}`);
                 skippedCount++;
@@ -173,6 +170,8 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
             // Export registry key backup using reg.exe
             try {
                 await execFileAsync('reg.exe', ['export', item.path, itemBackup, '/y']);
+                const stat = await fs.promises.lstat(itemBackup);
+                if (!stat.isFile() || !stat.size) throw new Error('Missing or empty registry export.');
             } catch (exportErr) {
                 console.warn(`Registry backup failed for ${item.path}; skipping deletion for safety:`, exportErr);
                 skippedCount++;
@@ -182,13 +181,19 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
             // Delete the registry key using reg.exe delete only if backup succeeded
             try {
                 await execFileAsync('reg.exe', ['delete', item.path, '/f']);
-                itemsRemoved++;
+                removed.push(item);
             } catch (deleteErr) {
                 console.warn(`Failed to delete registry key ${item.path} (may require elevation):`, deleteErr);
                 skippedCount++;
             }
         }
 
+        const itemsRemoved = removed.length;
+        let warning: string | undefined;
+        if (!itemsRemoved) {
+            // Keep any failed exports for inspection but never treat them as a restore session.
+            await fs.promises.rmdir(sessionDir).catch((): void => { /* Nonempty export folder. */ });
+        }
         // Save session manifest and log restore point
         if (itemsRemoved > 0) {
             try {
@@ -196,12 +201,12 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
                 await fs.promises.writeFile(manifestPath, JSON.stringify({
                     timestamp,
                     itemsCount: itemsRemoved,
-                    items: items.map(i => ({ id: i.id, path: i.path, name: i.name }))
+                    items: removed.map(i => ({ id: i.id, path: i.path, name: i.name }))
                 }, null, 2), 'utf8');
 
                 logRestorePoint({ module: this.moduleName, filePath: sessionDir });
             } catch (e) {
-                console.warn('Could not save registry restore manifest:', e);
+                warning = `Could not register the backup in ${sessionDir}. ${String(e)}`;
             }
         }
 
@@ -210,7 +215,7 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
             bytesFreed: 0,
             skippedCount,
             success: itemsRemoved > 0 || items.length === 0,
-            error: skippedCount > 0 ? `${skippedCount} registry key(s) could not be removed (changed entries or insufficient permissions).` : undefined
+            error: warning ?? (skippedCount > 0 ? `${skippedCount} registry key(s) could not be removed (changed entries or insufficient permissions).` : undefined)
         };
     }
 
@@ -221,29 +226,48 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
             throw new Error('No registry backups found to restore.');
         }
 
-        const entries = await fs.promises.readdir(backupRoot);
+        const entries = await fs.promises.readdir(backupRoot, { withFileTypes: true });
+        const sessions = entries.filter(e => e.isDirectory() && /^session_\d+(?:_\w+)?$/.test(e.name))
+            .map(e => e.name)
+            .sort((a, b) => Number(b.split('_')[1]) - Number(a.split('_')[1]));
 
-        // Find session directories
-        const sessionDirs = entries.filter(e => e.startsWith('session_')).sort().reverse();
-
-        if (sessionDirs.length > 0) {
-            const latestSessionDir = path.join(backupRoot, sessionDirs[0]);
-            const files = (await fs.promises.readdir(latestSessionDir)).filter(f => f.endsWith('.reg'));
-
-            if (files.length === 0) {
-                throw new Error('No registry backup files found in latest session.');
-            }
-
-            return this.importFiles(latestSessionDir, files);
+        for (const session of sessions) {
+            const dir = path.join(backupRoot, session);
+            const files = await this.sessionFiles(dir, /^session_\d+$/.test(session));
+            if (files.length) return this.importFiles(dir, files);
         }
 
         // Fallback for older flat backups
-        const legacyFiles = entries.filter(f => f.endsWith('.reg')).sort().reverse();
+        const legacyFiles = entries.filter(e => e.isFile() && e.name.endsWith('.reg')).map(e => e.name).sort().reverse();
         if (legacyFiles.length === 0) {
             throw new Error('No registry backups found to restore.');
         }
 
         return this.importFiles(backupRoot, [legacyFiles[0]]);
+    }
+
+    private async sessionFiles(dir: string, legacy: boolean): Promise<string[]> {
+        const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+        const files = entries.filter(e => e.isFile() && /^reg_[a-z0-9_]+\.reg$/i.test(e.name)).map(e => e.name);
+        if (!files.length) return [];
+        const manifest = entries.find(e => e.name === 'manifest.json');
+        let selected = files;
+        if (manifest) {
+            if (!manifest.isFile()) return [];
+            const data = await fs.promises.readFile(path.join(dir, manifest.name), 'utf8');
+            try {
+                const parsed = JSON.parse(data);
+                if (!Array.isArray(parsed?.items) || parsed.itemsCount !== parsed.items.length) return [];
+                selected = parsed.items.map((item: { id: string }) => item.id + '.reg');
+                if (new Set(selected).size !== selected.length || selected.some(file => !files.includes(file))) return [];
+            } catch { return []; }
+        } else if (!legacy) {
+            return [];
+        }
+        for (const file of selected) {
+            if (!(await fs.promises.lstat(path.join(dir, file))).size) return [];
+        }
+        return selected;
     }
 
     private async importFiles(directory: string, files: string[]): Promise<RegistryRestoreResult> {

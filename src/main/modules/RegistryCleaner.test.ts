@@ -22,6 +22,7 @@ vi.mock('child_process', () => ({
     execFile: (file: string, args: string[], callback: (err: Error | null, stdout: { stdout: string }, stderr: string) => void) => {
         execHistory.push({ file, args });
         const err = mockExecError ? mockExecError(file, args) : null;
+        if (!err && args[0] === 'export') fs.writeFileSync(args[2], 'mock registry export');
         callback(err, { stdout: JSON.stringify(rows) }, '');
     }
 }));
@@ -121,6 +122,36 @@ describe('RegistryCleaner Module', () => {
 
         const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
         expect(manifest.itemsCount).toBe(3);
+    });
+
+    it('skips empty, incomplete and invalid newer sessions when locating a backup', async () => {
+        const root = path.join(tempUserData, 'restore', 'registry');
+        for (const name of ['session_99', 'session_100', 'session_101', 'session_102_batch']) {
+            const dir = path.join(root, name);
+            fs.mkdirSync(dir, { recursive: true });
+            if (name === 'session_100') continue;
+            fs.writeFileSync(path.join(dir, 'reg_1.reg'), 'backup');
+            if (name === 'session_101') fs.writeFileSync(path.join(dir, 'manifest.json'), '{');
+            if (name === 'session_99') fs.writeFileSync(path.join(dir, 'manifest.json'),
+                JSON.stringify({ itemsCount: 1, items: [{ id: 'reg_1' }] }));
+        }
+        await new RegistryCleaner().rollback();
+        expect(execHistory.map(h => h.args[1])).toEqual([path.join(root, 'session_99', 'reg_1.reg')]);
+    });
+
+    it('restores only keys that were successfully deleted', async () => {
+        const cleaner = new RegistryCleaner();
+        const items = ['One', 'Two'].map((name, i) => ({
+            id: 'reg_' + i, name, category: 'Orphaned Installers', size: 0, selected: true,
+            path: 'HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\' + name,
+            metadata: { evidence: name }
+        }));
+        vi.spyOn(cleaner, 'scan').mockResolvedValue({ items, totalBytes: 0 });
+        mockExecError = (_, args) => args[0] === 'delete' && args[1].endsWith('Two') ? new Error('denied') : null;
+        expect((await cleaner.clean(items)).itemsRemoved).toBe(1);
+        expect((await cleaner.rollback()).restored).toBe(1);
+        const imports = execHistory.filter(h => h.args[0] === 'import');
+        expect(imports.map(h => path.basename(h.args[1]))).toEqual(['reg_0.reg']);
     });
 
     it('rollback restores ALL registry files within the latest session', async () => {
