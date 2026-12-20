@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { createPoller } from '../hooks/polling';
 import { useIpc } from '../hooks/useIpc';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
 
@@ -15,27 +16,21 @@ const RunningApps: React.FC = () => {
     const [autoRefresh, setAutoRefresh] = useState<boolean>(true);
     const [feedbackMessage, setFeedbackMessage] = useState<string | null>(null);
 
-    const fetchProcesses = async () => {
-        try {
-            const data = await getProcesses();
-            if (Array.isArray(data)) {
-                setProcesses(data);
-            }
-        } catch (e) {
-            console.error('Failed to query processes:', e);
-        }
-    };
+    const poller = useMemo(() => createPoller(4000, async current => {
+        const data = await getProcesses();
+        if (current() && Array.isArray(data)) setProcesses(data);
+    }), [getProcesses]);
 
     useEffect(() => {
-        fetchProcesses();
-    }, []);
+        if (autoRefresh) poller.start();
+        return poller.stop;
+    }, [autoRefresh, poller]);
 
-    // Auto-refresh interval
     useEffect(() => {
-        if (!autoRefresh) return;
-        const interval = setInterval(fetchProcesses, 4000);
-        return () => clearInterval(interval);
-    }, [autoRefresh]);
+        if (!feedbackMessage) return;
+        const timer = setTimeout(() => setFeedbackMessage(null), 3000);
+        return () => clearTimeout(timer);
+    }, [feedbackMessage]);
 
     const handleEndTask = async (proc: ProcessDetails) => {
         const displayName = proc.windowTitle || proc.name;
@@ -46,9 +41,9 @@ const RunningApps: React.FC = () => {
         try {
             const res = await killProcess(proc.pid, proc.started, proc.name);
             if (res && res.success) {
+                poller.invalidate();
                 setProcesses(prev => prev.filter(p => p.pid !== proc.pid || p.started !== proc.started));
                 setFeedbackMessage(`Terminated "${displayName}" (PID: ${proc.pid})`);
-                setTimeout(() => setFeedbackMessage(null), 3000);
             } else {
                 alert(`Could not terminate process: ${res?.error || 'Access denied'}`);
             }
@@ -162,7 +157,7 @@ const RunningApps: React.FC = () => {
                     </div>
                     <div className="flex items-center justify-between mt-1">
                         <span className={`text-base font-bold ${autoRefresh ? 'text-[#30D158]' : 'text-[var(--apple-text-muted)]'}`}>
-                            {autoRefresh ? 'Live (3s)' : 'Paused'}
+                            {autoRefresh ? 'Live (4s)' : 'Paused'}
                         </span>
                         <button
                             onClick={() => setAutoRefresh(!autoRefresh)}
@@ -214,7 +209,7 @@ const RunningApps: React.FC = () => {
                 </div>
 
                 <button
-                    onClick={fetchProcesses}
+                    onClick={poller.refresh}
                     disabled={loading}
                     className="px-3.5 py-1.5 rounded-xl text-[12px] font-semibold bg-[#0A84FF] hover:bg-blue-600 disabled:opacity-50 text-white transition-all shadow-sm cursor-pointer flex items-center space-x-1.5"
                 >

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPoller } from '../hooks/polling';
 import { useIpc } from '../hooks/useIpc';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
 import { PieChart, Pie, Cell, LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
@@ -29,13 +30,14 @@ const Dashboard: React.FC = () => {
     const [lineData, setLineData] = useState<Array<{ day: string; saved: number }>>([]);
 
     useEffect(() => {
-        const fetchData = async (firstLoad = false) => {
-            if (firstLoad) setIsRefreshing(true);
+        setIsRefreshing(true);
+        const poller = createPoller(30000, async current => {
             try {
                 const [info, history, drives] = await Promise.all([
                     getInfo().catch((): null => null), getTimeline().catch((): null => null),
                     getDriveHealth().catch((): null => null)
                 ]);
+                if (!current()) return;
                 const drive = drives?.priorityDrive;
                 const calculatedDriveScore = drive?.metadata?.healthScore ?? null;
                 setDriveStatus({
@@ -88,14 +90,12 @@ const Dashboard: React.FC = () => {
             } catch (e) {
                 console.error('Dashboard refresh failed:', e);
             } finally {
-                setIsRefreshing(false);
+                if (current()) setIsRefreshing(false);
             }
-        };
-
-        fetchData(true);
-        const interval = setInterval(() => fetchData(), 30000);
-        return () => clearInterval(interval);
-    }, []);
+        });
+        poller.start();
+        return poller.stop;
+    }, [getInfo, getTimeline, getDriveHealth]);
 
     const COLORS = ['#0A84FF', isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.08)'];
 

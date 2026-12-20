@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { createPoller } from '../hooks/polling';
 import { useIpc } from '../hooks/useIpc';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
 import { LineChart, Line, YAxis, ResponsiveContainer } from 'recharts';
@@ -26,10 +27,12 @@ const SystemMonitor: React.FC = () => {
     const [processes, setProcesses] = useState<ProcessItem[]>([]);
 
     useEffect(() => {
-        const fetchMonitorData = async () => {
+        const poller = createPoller(3000, async current => {
             try {
                 const info = await getInfo();
+                if (!current()) return;
                 const procList = await getProcesses();
+                if (!current()) return;
 
                 if (info && !info.error) {
                     const cpuUsage = Number(info.currentLoad?.currentLoad ?? info.cpu?.currentLoad ?? 0);
@@ -55,12 +58,10 @@ const SystemMonitor: React.FC = () => {
             } catch (e) {
                 console.error('Monitor update failed:', e);
             }
-        };
-
-        const interval = setInterval(fetchMonitorData, 3000);
-        fetchMonitorData();
-        return () => clearInterval(interval);
-    }, []);
+        });
+        poller.start();
+        return poller.stop;
+    }, [getInfo, getProcesses]);
 
     const latestPoint = dataPoints[dataPoints.length - 1] || { cpu: 0, ram: 0 };
 
