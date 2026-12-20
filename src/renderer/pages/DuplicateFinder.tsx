@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useIpc } from '../hooks/useIpc';
+import { useScan } from '../hooks/useScan';
 import type { DuplicateCleanResult, DuplicateSession, DuplicateRestoreResult } from '../../main/modules/DuplicateFinder';
 import { ScanResult } from '../../main/modules/BaseModule';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
@@ -17,7 +17,7 @@ function formatBytes(bytes: number): string {
 }
 
 const DuplicateFinder: React.FC = () => {
-    const { invoke: startScan, loading: scanning, error, data: scanData, setData: setScanData } = useIpc<DuplicateScanResult>(IPC_CHANNELS.DUPLICATE_SCAN);
+    const { invoke: startScan, loading: scanning, error, data: scanData, setData: setScanData } = useScan<DuplicateScanResult>(IPC_CHANNELS.DUPLICATE_SCAN);
     const [cleaning, setCleaning] = useState(false);
     const [restoring, setRestoring] = useState(false);
     const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
@@ -50,7 +50,7 @@ const DuplicateFinder: React.FC = () => {
     };
 
     const handleClean = async () => {
-        if (!scanData) return;
+        if (!scanData || scanning || restoring || cleaning) return;
         const selected = scanData.items.filter(i => i.selected);
         if (selected.length === 0) return;
 
@@ -112,6 +112,7 @@ const DuplicateFinder: React.FC = () => {
     const handleRestore = async (session: DuplicateSession) => {
         if (!confirm(`Restore ${session.count} files from this session? Existing files will be kept and conflicting copies renamed.`)) return;
         setRestoring(true);
+        setScanData(null);
         setSessions([]);
         try {
             const result: DuplicateRestoreResult & { error?: string } =
@@ -197,7 +198,7 @@ const DuplicateFinder: React.FC = () => {
                     </button>
                     <button
                         onClick={handleClean}
-                        disabled={!scanData || selectedCount === 0 || cleaning || restoring}
+                        disabled={!scanData || scanning || selectedCount === 0 || cleaning || restoring}
                         className="apple-btn-primary px-5 py-2 rounded-xl text-[13px] font-semibold flex items-center space-x-2 disabled:opacity-50 shadow-md shadow-blue-500/20"
                     >
                         <span>{cleaning ? 'Removing...' : `Delete Selected (${selectedCount})`}</span>
