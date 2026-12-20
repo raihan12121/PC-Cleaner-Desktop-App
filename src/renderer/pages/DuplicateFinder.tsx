@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useIpc } from '../hooks/useIpc';
-import { ScanResult, CleanResult } from '../../main/modules/BaseModule';
+import type { DuplicateCleanResult } from '../../main/modules/DuplicateFinder';
+import { ScanResult } from '../../main/modules/BaseModule';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
 
 interface DuplicateScanResult extends ScanResult {
@@ -20,7 +21,7 @@ const DuplicateFinder: React.FC = () => {
     const [cleaning, setCleaning] = useState(false);
     const [restoring, setRestoring] = useState(false);
     const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
-    const [cleanSummary, setCleanSummary] = useState<CleanResult | null>(null);
+    const [cleanSummary, setCleanSummary] = useState<DuplicateCleanResult | null>(null);
     const [restoreStatus, setRestoreStatus] = useState<string | null>(null);
 
     const handleSelectFolder = async () => {
@@ -83,7 +84,7 @@ const DuplicateFinder: React.FC = () => {
                 setScanData({
                     ...scanData,
                     items: scanData.items.filter(item => !removedSet.has(item.id)),
-                    totalBytes: Math.max(0, scanData.totalBytes - (result.bytesFreed || 0))
+                    totalBytes: Math.max(0, scanData.totalBytes - (result.sourceBytesRemoved || 0))
                 });
             } catch (e: any) {
                 alert('Deduplication failed: ' + (e?.message || e));
@@ -209,7 +210,8 @@ const DuplicateFinder: React.FC = () => {
                 <div className="mb-4 p-3.5 bg-[#30D158]/10 border border-[#30D158]/25 rounded-xl text-[#30D158] text-[13px] flex items-center justify-between">
                     <div>
                         <span className="font-semibold">Duplicates Removed: </span>
-                        <span>Freed {formatBytes(cleanSummary.bytesFreed)} across {cleanSummary.itemsRemoved} redundant files.
+                        <span>Removed {cleanSummary.itemsRemoved} files from their original locations.
+                            {' '}Recovery copies use {formatBytes(cleanSummary.backupBytes)}. No net savings counted.
                             {!!cleanSummary.skippedCount && ` Skipped ${cleanSummary.skippedCount}. Rescan to verify remaining copies.`}</span>
                     </div>
                     <span className="text-[11px] text-white/70">Reconstructable via rollback</span>
@@ -227,7 +229,7 @@ const DuplicateFinder: React.FC = () => {
                         </div>
                         <h2 className="text-[17px] font-semibold text-white mb-1">Find Duplicate Files</h2>
                         <p className="text-[13px] text-[#86868B] max-w-sm text-center">
-                            Scan user directories to locate redundant clones and free valuable storage space.
+                            Scan user directories to identify duplicates and move selected copies to recovery storage.
                         </p>
                     </div>
                 )}

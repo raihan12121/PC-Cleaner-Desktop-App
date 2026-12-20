@@ -6,6 +6,11 @@ import { app } from 'electron';
 import { assertSafeFile } from '../validation';
 import { logRestorePoint } from '../database/queries';
 
+export interface DuplicateCleanResult extends CleanResult {
+    backupBytes: number;
+    sourceBytesRemoved: number;
+}
+
 export class DuplicateFinder extends BaseModule {
     readonly moduleName = 'DuplicateFinder';
 
@@ -148,7 +153,7 @@ export class DuplicateFinder extends BaseModule {
 
     private cleaning = false;
 
-    async clean(items: ScanItem[], options?: { scan: ScanItem[]; allowAll?: boolean }): Promise<CleanResult> {
+    async clean(items: ScanItem[], options?: { scan: ScanItem[]; allowAll?: boolean }): Promise<DuplicateCleanResult> {
         if (this.cleaning) throw new Error('Duplicate cleanup is already running.');
         this.cleaning = true;
         try {
@@ -158,7 +163,7 @@ export class DuplicateFinder extends BaseModule {
         }
     }
 
-    private async removeVerified(items: ScanItem[], scan: ScanItem[], allowAll: boolean): Promise<CleanResult> {
+    private async removeVerified(items: ScanItem[], scan: ScanItem[], allowAll: boolean): Promise<DuplicateCleanResult> {
         const selected = new Set(items.map(item => item.id));
         const groups = new Map<string, ScanItem[]>();
         for (const item of scan) {
@@ -167,7 +172,8 @@ export class DuplicateFinder extends BaseModule {
             groups.set(item.category, group);
         }
         let itemsRemoved = 0;
-        let bytesFreed = 0;
+        let backupBytes = 0;
+        let sourceBytesRemoved = 0;
         let skippedCount = 0;
         const removedItemIds: string[] = [];
 
@@ -197,6 +203,7 @@ export class DuplicateFinder extends BaseModule {
                         skippedCount++;
                         continue;
                     }
+                    backupBytes += item.size;
                     await fs.promises.writeFile(metaPath, JSON.stringify({
                         originalPath: item.path,
                         name: item.name,
@@ -214,7 +221,7 @@ export class DuplicateFinder extends BaseModule {
                     }
                     await fs.promises.unlink(item.path);
                     itemsRemoved++;
-                    bytesFreed += item.size;
+                    sourceBytesRemoved += item.size;
                     removedItemIds.push(item.id);
                 } else {
                     skippedCount++;
@@ -227,7 +234,10 @@ export class DuplicateFinder extends BaseModule {
 
         return {
             itemsRemoved,
-            bytesFreed,
+            // Recovery retains the data, even if moved across volumes.
+            bytesFreed: 0,
+            sourceBytesRemoved,
+            backupBytes,
             skippedCount,
             removedItemIds,
             success: items.length === 0 || itemsRemoved > 0,

@@ -64,6 +64,15 @@ describe('DuplicateFinder Module', () => {
             }
         });
 
+    it('counts recovery storage separately from net savings', async () => {
+        const file = path.join(tempTargetDir, 'copy.txt');
+        fs.writeFileSync(file, '12345');
+        const finder = new DuplicateFinder();
+        const { items } = await scanPair(finder, file);
+        const result = await finder.clean(items.filter(i => i.selected), { scan: items });
+        expect(result).toMatchObject({ itemsRemoved: 1, bytesFreed: 0, backupBytes: 5, sourceBytesRemoved: 5 });
+    });
+
     it('clean creates backup with metadata and unlinks original file', async () => {
         const testFile = path.join(tempTargetDir, 'duplicate_sample.txt');
         fs.writeFileSync(testFile, 'identical content for test');
