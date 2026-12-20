@@ -18,7 +18,7 @@ vi.mock('../database/queries', () => ({ markScheduleRun: vi.fn() }));
 vi.mock('node-cron', () => ({
     validate: vi.fn((expr: string) => expr === '0 2 * * *'),
     schedule: vi.fn().mockReturnValue({
-        stop: vi.fn()
+        destroy: vi.fn()
     })
 }));
 
@@ -72,6 +72,23 @@ describe('Scheduler Module', () => {
         } finally {
             scan.mockRestore();
         }
+    });
+
+    it('destroys old tasks on reload and releases the final task once on shutdown', async () => {
+        const scheduler = new Scheduler();
+        const schedule = vi.mocked(cron.schedule);
+        const job = { module: 'PrivacyCleaner', cron_expr: '0 2 * * *' };
+        mockDbAll.mockReturnValue([job, job]);
+        schedule.mockClear();
+        await scheduler.loadSchedules();
+        expect(schedule).toHaveBeenCalledOnce();
+        const destroy = vi.mocked(schedule.mock.results[0].value.destroy);
+        destroy.mockClear();
+        await scheduler.loadSchedules();
+        expect(destroy).toHaveBeenCalledOnce();
+        scheduler.dispose();
+        scheduler.dispose();
+        expect(destroy).toHaveBeenCalledTimes(2);
     });
 
     it('clean and rollback throw configuration instructions', async () => {

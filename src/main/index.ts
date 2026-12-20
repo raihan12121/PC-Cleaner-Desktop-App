@@ -104,8 +104,8 @@ app.whenReady().then(() => {
     initDatabase();
 
     // Register IPC handlers
-    const stopDriveWatch = registerIpcHandlers();
-    app.once('before-quit', stopDriveWatch);
+    const stopBackgroundTasks = registerIpcHandlers();
+    app.once('before-quit', stopBackgroundTasks);
 
     createWindow();
   } catch (error) {

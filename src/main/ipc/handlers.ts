@@ -298,5 +298,8 @@ export function registerIpcHandlers() {
     });
 
     void scheduler.loadSchedules();
-    return () => watch.setEnabled(false);
+    return () => {
+        watch.setEnabled(false);
+        scheduler.dispose();
+    };
 }

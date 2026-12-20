@@ -33,18 +33,23 @@ export class Scheduler extends BaseModule {
         return run;
     }
 
+    dispose(): void {
+        this.generation++;
+        // Inline cron tasks unregister from node-cron's registry on destruction.
+        for (const job of this.jobs.values()) job.destroy();
+        this.jobs.clear();
+    }
+
     // Load schedules from SQLite and start them
     public async loadSchedules(): Promise<void> {
         const db = getDb();
         const schedules = db.prepare('SELECT * FROM schedules WHERE enabled = 1').all() as ScheduleRow[];
 
-        const generation = ++this.generation;
-        // Stop existing
-        this.jobs.forEach(job => job.stop());
-        this.jobs.clear();
+        this.dispose();
+        const generation = this.generation;
 
         for (const schedule of schedules) {
-            if (cron.validate(schedule.cron_expr)) {
+            if (!this.jobs.has(schedule.module) && cron.validate(schedule.cron_expr)) {
                 const task = cron.schedule(schedule.cron_expr, () =>
                     this.scheduleRun(schedule.module, generation)
                 );
