@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { StorageManager } from './StorageManager';
+import { describeVolume, StorageManager } from './StorageManager';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -16,6 +16,29 @@ describe('StorageManager Module', () => {
 
     beforeEach(() => {
         storageManager = new StorageManager();
+    });
+
+    it('maps partitions by disk number, including zero and shared physical disks', () => {
+        const disks = [
+            { device: 'PHYSICALDRIVE2', name: 'Backup', type: 'HDD', smartStatus: 'Predicted Failure', temperature: 33 },
+            { device: 'physicaldrive0', name: 'Boot', type: 'SSD', smartStatus: 'Ok', temperature: 40 }
+        ];
+        for (const letter of ['C', 'D']) {
+            expect(describeVolume({ DriveLetter: letter, DiskNumber: 0, HealthStatus: 'Healthy' }, disks))
+                .toMatchObject({ physicalDiskName: 'Boot', physicalDiskType: 'SSD', healthStatus: 'Healthy' });
+        }
+        expect(describeVolume({ DiskNumber: 2, HealthStatus: 'Healthy' }, disks))
+            .toMatchObject({ physicalDiskName: 'Backup', physicalDiskType: 'HDD', healthStatus: 'Failing' });
+        expect(describeVolume({ DiskNumber: 0, HealthStatus: 'Warning' }, disks).healthStatus).toBe('Watch');
+    });
+
+    it('leaves ambiguous or missing physical mappings unavailable', () => {
+        const disk = { device: 'PHYSICALDRIVE0', name: 'Boot', type: 'SSD', smartStatus: 'Ok', temperature: 30 };
+        for (const number of [null, undefined, 3, 0]) {
+            expect(describeVolume({ DiskNumber: number, HealthStatus: 'Healthy' }, [disk, disk]))
+                .toMatchObject({ physicalDiskName: 'Unknown disk', physicalDiskType: 'Unknown',
+                    driveType: 'Unknown', healthStatus: 'Unavailable' });
+        }
     });
 
     it('retrieves drive storage overview with formatted fields', async () => {

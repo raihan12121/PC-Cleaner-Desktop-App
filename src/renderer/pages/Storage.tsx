@@ -282,7 +282,11 @@ const Storage: React.FC = () => {
                                                 </div>
                                             </div>
 
-                                            <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#30D158]/10 text-[#30D158]">
+                                            <span className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${
+                                                d.healthStatus === 'Healthy' ? 'bg-[#30D158]/10 text-[#30D158]' :
+                                                d.healthStatus === 'Failing' ? 'bg-[#FF453A]/10 text-[#FF453A]' :
+                                                d.healthStatus === 'Watch' ? 'bg-[#FF9F0A]/10 text-[#FF9F0A]' : 'text-[#86868B]'
+                                            }`}>
                                                 {d.healthStatus}
                                             </span>
                                         </div>

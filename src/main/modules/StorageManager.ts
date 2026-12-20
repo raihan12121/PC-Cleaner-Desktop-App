@@ -5,6 +5,37 @@ import si from 'systeminformation';
 import { shell } from 'electron';
 import { isPathWithin } from '../validation';
 
+import { assessDrive } from './DriveHealth';
+
+interface Volume {
+    DriveLetter?: string;
+    FileSystemLabel?: string;
+    DriveType?: string;
+    HealthStatus?: string;
+    DiskNumber?: number | null;
+}
+
+type PhysicalDisk = Pick<si.Systeminformation.DiskLayoutData, 'device' | 'name' | 'type' | 'smartStatus' | 'temperature'>;
+
+export function describeVolume(volume: Volume, disks: PhysicalDisk[]) {
+    const matches = disks.filter(disk => {
+        const number = /physicaldrive(\d+)$/i.exec(disk.device?.trim())?.[1];
+        return number !== undefined && Number(number) === volume.DiskNumber;
+    });
+    const disk = matches.length === 1 ? matches[0] : undefined;
+    const smart = assessDrive(disk?.smartStatus, disk?.temperature);
+    const volumeHealth = volume.HealthStatus;
+    const healthStatus = smart.healthStatus === 'Failing' || volumeHealth === 'Unhealthy' ? 'Failing'
+        : smart.healthStatus === 'Watch' || volumeHealth === 'Warning' ? 'Watch'
+        : smart.healthStatus === 'Healthy' && volumeHealth === 'Healthy' ? 'Healthy' : 'Unavailable';
+    return {
+        healthStatus,
+        driveType: volume.DriveType || 'Unknown',
+        physicalDiskName: disk?.name || 'Unknown disk',
+        physicalDiskType: disk?.type || 'Unknown'
+    };
+}
+
 export interface DriveInfo {
     letter: string;
     mount: string;
@@ -65,18 +96,29 @@ export class StorageManager {
             si.diskLayout().catch((): si.Systeminformation.DiskLayoutData[] => [])
         ]);
 
-        const volumeMap: Record<string, { FileSystemLabel?: string; HealthStatus?: string; DriveType?: string }> = {};
+        const volumeMap: Record<string, Volume> = {};
 
         if (process.platform === 'win32') {
             try {
-                const psOutput = await new Promise<any[]>((resolve) => {
+                const psOutput = await new Promise<Volume[]>((resolve) => {
                     execFile(
                         'powershell.exe',
                         [
                             '-NoProfile',
                             '-NonInteractive',
                             '-Command',
-                            'Get-Volume | Where-Object DriveLetter | Select-Object DriveLetter, FileSystemLabel, HealthStatus, DriveType | ConvertTo-Json'
+                            `$parts = @(Get-Partition -ErrorAction SilentlyContinue)
+Get-Volume | Where-Object DriveLetter | ForEach-Object {
+    $letter = [string]$_.DriveLetter
+    $numbers = @($parts | Where-Object { [string]$_.DriveLetter -eq $letter } | Select-Object -ExpandProperty DiskNumber -Unique)
+    [PSCustomObject]@{
+        DriveLetter = $letter
+        FileSystemLabel = $_.FileSystemLabel
+        HealthStatus = [string]$_.HealthStatus
+        DriveType = [string]$_.DriveType
+        DiskNumber = if ($numbers.Count -eq 1) { $numbers[0] } else { $null }
+    }
+} | ConvertTo-Json -Compress`
                         ],
                         { timeout: 5000 },
                         (err, stdout) => {
@@ -109,22 +151,19 @@ export class StorageManager {
             const vol = volumeMap[letter] || {};
             const total = Math.max(0, item.size || 0);
             const used = Math.max(0, item.used || 0);
-            const free = Math.max(0, item.available || total - used);
+            const free = Math.max(0, item.available ?? total - used);
             const calculatedUse = total > 0 ? (used / total) * 100 : 0;
 
             return {
                 letter: letter ? `${letter}:` : item.mount,
                 mount: item.mount || `${letter}:\\`,
                 label: vol.FileSystemLabel || (letter === 'C' ? 'System' : 'Local Disk'),
-                fsType: item.type || 'NTFS',
+                fsType: item.type || 'Unknown',
                 totalBytes: total,
                 usedBytes: used,
                 freeBytes: free,
                 usedPercentage: Math.min(100, Math.max(0, Number(item.use || calculatedUse.toFixed(1)))),
-                healthStatus: vol.HealthStatus || 'Healthy',
-                driveType: vol.DriveType || 'Fixed',
-                physicalDiskName: diskLayout[0]?.name || diskLayout[0]?.vendor || 'Internal Storage',
-                physicalDiskType: diskLayout[0]?.type || 'SSD'
+                ...describeVolume(vol, diskLayout)
             };
         });
     }
