@@ -116,6 +116,10 @@ async function removeFixture(invoke) {
     const scan = await invoke('registry:scan');
     const items = scan.items.filter(i => i.path.toLowerCase() === key.toLowerCase());
     assert.equal(items.length, 1, 'orphan fixture');
+    assert.equal(items[0].selected, false);
+    await assert.rejects(invoke('registry:clean', items, scan.scanId), /explicitly selected/);
+    assert.equal(ps("Test-Path 'Registry::" + key + "'").trim(), 'True');
+    items[0].selected = true;
     assert.equal((await invoke('registry:clean', items, scan.scanId)).itemsRemoved, 1);
     assert.equal(ps("Test-Path 'Registry::" + key + "'").trim(), 'False');
     console.log('Removed synthetic orphan');

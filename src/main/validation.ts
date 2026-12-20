@@ -20,8 +20,8 @@ export function assertScanItems(value: unknown): asserts value is ScanItem[] {
             (candidate.size !== undefined && !Number.isFinite(candidate.size))) {
             throw new Error('Invalid cleanup item data.');
         }
-        if (candidate.selected === undefined) {
-            candidate.selected = true;
+        if (candidate.selected !== true) {
+            throw new Error('Cleanup items must be explicitly selected.');
         }
         if (candidate.size === undefined || candidate.size < 0) {
             candidate.size = 0;

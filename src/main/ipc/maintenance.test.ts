@@ -89,6 +89,24 @@ describe('Maintenance serialization', () => {
         }
     });
 
+    it('rejects a mixed cleanup batch before deleting anything if selection is false or missing', async () => {
+        const item = { id: 'a', name: 'a', path: 'a', size: 1, selected: true, category: 'Temp' };
+        const other = { ...item, id: 'b', path: 'b' };
+        const scan = vi.spyOn(DiskCleaner.prototype, 'scan').mockResolvedValue({ items: [item, other], totalBytes: 2 });
+        const clean = vi.spyOn(DiskCleaner.prototype, 'clean').mockRejectedValue(new Error('Unexpected cleanup'));
+        try {
+            await invoke(channels.DISK_SCAN);
+            for (const selected of [false, undefined]) {
+                await expect(invoke(channels.DISK_CLEAN, [item, { ...other, selected }], 7))
+                    .resolves.toMatchObject({ error: expect.stringContaining('explicitly selected') });
+            }
+            expect(clean).not.toHaveBeenCalled();
+        } finally {
+            scan.mockRestore();
+            clean.mockRestore();
+        }
+    });
+
     it('expires idle scans at exactly 30 minutes and rejects replay of completed items', async () => {
         const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
         const items = ['a', 'b', 'c'].map(id => ({ id, name: id, path: id, size: 1, selected: true, category: 'Temp' }));
