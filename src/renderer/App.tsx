@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { version as packageVersion } from '../../package.json';
 import { HashRouter as Router, Routes, Route, Navigate, NavLink } from 'react-router-dom';
 import appLogo from './assets/app-icon.png';
 import { ThemeProvider, useTheme } from './context/ThemeContext';
@@ -54,7 +55,7 @@ const NavItem: React.FC<NavItemProps> = ({ to, icon, label, badge }) => (
 );
 
 const AppContent: React.FC = () => {
-    const [version, setVersion] = useState('1.0.7');
+    const [version, setVersion] = useState(packageVersion);
     const { resolvedTheme, toggleTheme } = useTheme();
 
     useEffect(() => {
@@ -211,7 +212,7 @@ const AppContent: React.FC = () => {
                             <Route path="/optimizer" element={<Optimizer />} />
                             <Route path="/privacy" element={<Privacy />} />
                             <Route path="/monitor" element={<SystemMonitor />} />
-                            <Route path="/settings" element={<Settings />} />
+                            <Route path="/settings" element={<Settings version={version} />} />
                             <Route path="*" element={<Navigate to="/" replace />} />
                         </Routes>
                     </div>

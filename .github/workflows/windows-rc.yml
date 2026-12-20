@@ -14,7 +14,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [clean, upgrade]
+        include:
+          - scenario: clean
+          - scenario: upgrade
+            baseline: b5aebab436d412f578c8c083f87cbb314637a1a9
+          - scenario: upgrade
+            baseline: 8eb069cc35d092fdf2d9bbc05d1e20514a3ec4ed
     steps:
       - uses: actions/checkout@v6
         with:
@@ -32,10 +37,10 @@ jobs:
       - uses: actions/checkout@v6
         if: matrix.scenario == 'upgrade'
         with:
-          ref: b5aebab436d412f578c8c083f87cbb314637a1a9
+          ref: ${{ matrix.baseline }}
           path: baseline
           persist-credentials: false
-      - name: Build 1.0.6
+      - name: Build previous version
         if: matrix.scenario == 'upgrade'
         working-directory: baseline
         run: |

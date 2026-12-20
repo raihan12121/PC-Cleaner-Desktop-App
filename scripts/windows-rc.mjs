@@ -11,6 +11,9 @@ assert(process.platform === 'win32' && env.GITHUB_ACTIONS === 'true' &&
 const root = join(env.LOCALAPPDATA, 'pc_cleaner');
 const updater = join(root, 'Update.exe');
 const version = JSON.parse(readFileSync('package.json', 'utf8')).version;
+const baseline = process.argv[2] === 'upgrade'
+    ? JSON.parse(readFileSync('baseline/package.json', 'utf8')).version
+    : undefined;
 const feed = resolve('out/make/squirrel.windows/x64');
 const exe = v => join(root, 'app-' + v, 'PC Cleaner.exe');
 const run = (file, ...args) => execFileSync(file, args, { encoding: 'utf8', timeout: 120000, windowsHide: true });
@@ -53,7 +56,7 @@ async function uninstall(v) {
     if (existsSync(log)) console.log(readFileSync(log, 'utf8').slice(-1500));
     assert(!registered(), 'Apps & Features entry remains');
     assert(!shortcuts(), 'PC Cleaner shortcuts remain');
-    assert(!existsSync(exe(v)) && !existsSync(exe('1.0.6')), 'Installed application remains');
+    assert(!existsSync(exe(v)) && (!baseline || !existsSync(exe(baseline))), 'Installed application remains');
     // Squirrel writes .dead on uninstall. Report any retained updater separately.
     const allowed = ['.dead', 'Update.exe', 'SquirrelSetup.log', 'app-' + v, join('app-' + v, 'squirrel.exe')];
     assert(files.every(name => allowed.includes(name)), 'Unexpected uninstall residue');
@@ -94,6 +97,11 @@ async function launch(v, test) {
         await waitFor('dashboard', () => evaluate("document.body?.innerText.includes('Overview')"));
         const invoke = (...args) => evaluate('window.api.invoke(...' + JSON.stringify(args) + ')');
         assert.equal(await invoke('app:getVersion'), v);
+        if (v === version) {
+            await evaluate("location.hash = '/settings'");
+            await waitFor('Settings version', () => evaluate('document.body.innerText.includes(' +
+                JSON.stringify('Version ' + v + ' (Windows x64)') + ')'));
+        }
         console.log('Started', v);
         await test(invoke);
         socket.send(JSON.stringify({ id: ++id, method: 'Runtime.evaluate', params: { expression: 'window.api.close()' } }));
@@ -147,9 +155,10 @@ async function removeFixture(invoke) {
 }
 
 async function upgrade() {
-    await install('1.0.6', resolve('baseline/out/make/squirrel.windows/x64'));
+    assert(baseline && baseline !== version);
+    await install(baseline, resolve('baseline/out/make/squirrel.windows/x64'));
     const cron = '17 3 * * *';
-    await launch('1.0.6', async invoke => {
+    await launch(baseline, async invoke => {
         assert((await invoke('db:saveSchedule', 'DiskCleaner', cron, false)).success);
     });
     run(updater, '--update=' + feed, '--silent');
