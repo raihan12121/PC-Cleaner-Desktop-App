@@ -229,8 +229,8 @@ export class StorageManager {
                                 if (cur) cur.count++;
                             }
 
-                            // Keep files larger than 10MB or top 100 files
-                            if (fileSize > 10 * 1024 * 1024 || topFiles.length < 50) {
+                            // Once full, the last ranked file is the admission threshold.
+                            if (topFiles.length < 50 || fileSize > topFiles[49].size) {
                                 const ext = path.extname(entry.name);
                                 topFiles.push({
                                     id: Buffer.from(fullPath).toString('base64'),
@@ -242,11 +242,8 @@ export class StorageManager {
                                     modifiedTime: stat.mtime.toISOString()
                                 });
 
-                                // Maintain top 50 in memory
-                                if (topFiles.length > 80) {
-                                    topFiles.sort((a, b) => b.size - a.size);
-                                    topFiles.splice(50);
-                                }
+                                topFiles.sort((a, b) => b.size - a.size);
+                                if (topFiles.length > 50) topFiles.pop();
                             }
                         } catch {
                             // File inaccessible
@@ -262,8 +259,6 @@ export class StorageManager {
 
         await walk(resolvedPath, 0);
 
-        topFiles.sort((a, b) => b.size - a.size);
-
         const topFolders: FolderSizeInfo[] = Array.from(topFoldersMap.entries())
             .map(([folderPath, info]) => ({
                 path: folderPath,
@@ -278,7 +273,7 @@ export class StorageManager {
             targetPath: resolvedPath,
             totalScannedFiles: totalFilesScanned,
             totalScannedBytes: totalBytesScanned,
-            topFiles: topFiles.slice(0, 50),
+            topFiles,
             topFolders
         };
     }

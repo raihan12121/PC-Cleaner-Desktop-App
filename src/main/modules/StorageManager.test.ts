@@ -63,6 +63,26 @@ describe('StorageManager Module', () => {
         fs.rmSync(tempTestDir, { recursive: true, force: true });
     });
 
+    it('keeps the largest 50 even when a 9 MB file follows 50 tiny files', async () => {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pc-cleaner-ranking-'));
+        try {
+            for (let i = 0; i < 51; i++) fs.writeFileSync(path.join(dir, i + '.tmp'), 'x');
+            const names = fs.readdirSync(dir);
+            const last = path.join(dir, names[50]);
+            fs.truncateSync(last, 9 * 1024 * 1024);
+            const result = await storageManager.scanLargeFilesAndFolders(dir);
+            expect(result.totalScannedFiles).toBe(51);
+            expect(result.topFiles).toHaveLength(50);
+            expect(result.topFiles[0].path).toBe(last);
+            expect(result.topFiles[49].size).toBe(1);
+            names.forEach((name, index) => fs.truncateSync(path.join(dir, name), index));
+            const ranked = await storageManager.scanLargeFilesAndFolders(dir);
+            expect(ranked.topFiles.map(file => file.size)).toEqual(Array.from({ length: 50 }, (_, i) => 50 - i));
+        } finally {
+            fs.rmSync(dir, { recursive: true, force: true });
+        }
+    });
+
     it('safely deletes file and rejects directories and protected system paths', async () => {
         const tempTestDir = path.join(os.tmpdir(), `pc-cleaner-delete-test-${Date.now()}`);
         fs.mkdirSync(tempTestDir, { recursive: true });
