@@ -1,3 +1,4 @@
+import { groupDuplicates } from './duplicateGroups';
 import React, { useState } from 'react';
 import { useScan } from '../hooks/useScan';
 import type { DuplicateCleanResult, DuplicateSession, DuplicateRestoreResult } from '../../main/modules/DuplicateFinder';
@@ -54,20 +55,8 @@ const DuplicateFinder: React.FC = () => {
         const selected = scanData.items.filter(i => i.selected);
         if (selected.length === 0) return;
 
-        const groupMap = new Map<string, typeof scanData.items>();
-        for (const item of scanData.items) {
-            const list = groupMap.get(item.category) || [];
-            list.push(item);
-            groupMap.set(item.category, list);
-        }
-
-        let allCopiesSelected = false;
-        for (const [, groupItems] of groupMap.entries()) {
-            if (groupItems.length > 1 && groupItems.every(i => i.selected)) {
-                allCopiesSelected = true;
-                break;
-            }
-        }
+        const allCopiesSelected = groupedItems.some(group =>
+            group.items.length > 1 && group.items.every(item => item.selected));
 
         const confirmMsg = allCopiesSelected
             ? `Warning: You have selected ALL copies of one or more duplicate groups. This will delete every copy of that file (backed up in restore folder). Proceed with deleting ${selected.length} files?`
@@ -139,18 +128,7 @@ const DuplicateFinder: React.FC = () => {
         });
     };
 
-    const groupedItems: Array<{ groupName: string; items: typeof scanData.items }> = [];
-    if (scanData && scanData.items) {
-        const map = new Map<string, typeof scanData.items>();
-        for (const item of scanData.items) {
-            const list = map.get(item.category) || [];
-            list.push(item);
-            map.set(item.category, list);
-        }
-        for (const [groupName, items] of map.entries()) {
-            groupedItems.push({ groupName, items });
-        }
-    }
+    const groupedItems = groupDuplicates(scanData);
 
     const selectedCount = scanData?.items.filter(i => i.selected).length || 0;
 
