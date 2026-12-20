@@ -41,6 +41,26 @@ describe('StartupManager Module', () => {
         fs.rmSync(tempUserData, { recursive: true, force: true });
     });
 
+    it.each(['write failure', 'verification failure'])('keeps Run entries after %s', async mode => {
+        try {
+            if (mode === 'write failure') {
+                vi.spyOn(fs.promises, 'writeFile').mockRejectedValueOnce(new Error('disk full'));
+            } else {
+                vi.spyOn(fs.promises, 'readFile').mockResolvedValueOnce('truncated');
+            }
+            const result = await new StartupManager().clean([{
+                id: 'startup_1', name: 'Example', path: 'app.exe', category: 'Registry (HKCU Run)',
+                size: 0, selected: true
+            }]);
+            expect(result).toMatchObject({ success: false, itemsRemoved: 0, skippedCount: 1 });
+            expect(result.error).toContain('No startup entries removed');
+            expect(execCalls).toHaveLength(0);
+            expect(fs.readdirSync(path.join(tempUserData, 'restore', 'startup'))).toEqual([]);
+        } finally {
+            vi.restoreAllMocks();
+        }
+    });
+
     it('creates a backup before removing startup items from HKCU Run', async () => {
         const manager = new StartupManager();
         const items = [

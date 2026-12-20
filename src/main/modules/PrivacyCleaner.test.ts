@@ -45,19 +45,18 @@ describe('PrivacyCleaner Module', () => {
         fs.writeFileSync(shortcutFile2, 'shortcut data 2');
 
         const cleaner = new PrivacyCleaner();
-        const scanItem = {
-            id: 'recent_docs',
-            name: 'Recent Documents',
-            path: recentDir,
-            size: 100,
-            category: 'OS Privacy',
-            selected: true
-        };
-
-        const result = await cleaner.clean([scanItem]);
-
+        const nested = path.join(recentDir, 'AutomaticDestinations');
+        fs.mkdirSync(nested);
+        const preserved = [path.join(recentDir, 'desktop.ini'), path.join(nested, 'pinned.lnk')];
+        for (const file of preserved) fs.writeFileSync(file, 'keep');
+        const { items } = await cleaner.scan();
+        expect(items).toHaveLength(2);
+        const later = path.join(recentDir, 'later.lnk');
+        fs.writeFileSync(later, 'keep');
+        const result = await cleaner.clean(items);
         expect(result.success).toBe(true);
-        expect(result.itemsRemoved).toBe(1);
+        expect(result.itemsRemoved).toBe(2);
+        for (const file of [...preserved, later]) expect(fs.readFileSync(file, 'utf8')).toBe('keep');
         expect(fs.existsSync(recentDir)).toBe(true); // Root Recent directory must still exist
         expect(fs.existsSync(shortcutFile1)).toBe(false); // Interior file deleted
         expect(fs.existsSync(shortcutFile2)).toBe(false); // Interior file deleted
@@ -75,22 +74,40 @@ describe('PrivacyCleaner Module', () => {
             ? chromeDir[0].toUpperCase() + chromeDir.slice(1)
             : chromeDir[0].toLowerCase() + chromeDir.slice(1);
 
-        const scanItem = {
-            id: 'chrome_hist',
-            name: 'Chrome History & Cookies',
-            path: alteredPath,
-            size: 200,
-            category: 'Browser Privacy',
-            selected: true
-        };
-
-        const result = await cleaner.clean([scanItem]);
+        const unrelated = path.join(chromeDir, 'Network Persistent State');
+        fs.writeFileSync(unrelated, 'keep');
+        const { items } = await cleaner.scan();
+        expect(items).toHaveLength(1);
+        const result = await cleaner.clean([{ ...items[0], path: path.join(alteredPath, 'Cookies') }]);
+        expect(fs.existsSync(path.join(chromeDir, 'Cookies'))).toBe(false);
+        expect(fs.readFileSync(unrelated, 'utf8')).toBe('keep');
         expect(result.success).toBe(true);
         expect(result.itemsRemoved).toBe(1);
     });
 
+    it('preserves active databases, directories and files changed after scanning', async () => {
+        const profile = path.join(tempLocalApp, 'Microsoft', 'Edge', 'User Data', 'Default');
+        const network = path.join(profile, 'Network');
+        fs.mkdirSync(network, { recursive: true });
+        const history = path.join(profile, 'History');
+        const cookies = path.join(network, 'Cookies');
+        fs.writeFileSync(history, 'history');
+        fs.writeFileSync(cookies, 'cookie');
+        const cleaner = new PrivacyCleaner();
+        const { items } = await cleaner.scan();
+        expect(items).toHaveLength(2);
+        fs.writeFileSync(history + '-wal', 'pending');
+        fs.writeFileSync(cookies, 'new cookie data');
+        const result = await cleaner.clean([...items, { ...items[0], path: network }]);
+        expect(result.skippedCount).toBe(3);
+        expect(result.bytesFreed).toBe(0);
+        expect(fs.readFileSync(cookies, 'utf8')).toBe('new cookie data');
+        expect(fs.readFileSync(history, 'utf8')).toBe('history');
+        expect(fs.existsSync(history + '-wal')).toBe(true);
+    });
+
     it('rejects unauthorized paths outside permitted privacy directories', async () => {
-        const outsideDir = path.join(os.tmpdir(), 'arbitrary_folder');
+        const outsideDir = path.join(tempLocalApp, 'arbitrary_folder');
         fs.mkdirSync(outsideDir, { recursive: true });
 
         const cleaner = new PrivacyCleaner();

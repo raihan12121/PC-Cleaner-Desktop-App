@@ -20,6 +20,9 @@ interface CleanSummary {
     itemsRemoved: number;
     bytesFreed: number;
     skippedCount?: number;
+    recycleBinSkipped?: boolean;
+    shredFailures?: number;
+    shreddedCount?: number;
     removedItemIds?: string[];
     success: boolean;
     error?: string;
@@ -84,8 +87,12 @@ const Cleaner: React.FC = () => {
         const itemsToClean = scanData.items.filter(item => item.selected);
         if (itemsToClean.length === 0) return;
 
+        if (secureShred && itemsToClean.some(item => item.path === 'RecycleBin://')) {
+            setCleanError('Deselect the Recycle Bin or turn off Secure Shred. Bin contents cannot be overwritten.');
+            return;
+        }
         const confirmMsg = secureShred
-            ? `Are you sure you want to securely shred ${itemsToClean.length.toLocaleString()} items? This action will overwrite files with 3 random passes and is IRREVERSIBLE.`
+            ? `Are you sure you want to securely shred ${itemsToClean.length.toLocaleString()} items? Files will be overwritten with zeros, ones, then random data. This is irreversible. Physical erasure cannot be guaranteed on SSDs or managed storage.`
             : `Are you sure you want to clean ${itemsToClean.length.toLocaleString()} junk items?`;
 
         if (!confirm(confirmMsg)) {
@@ -148,6 +155,7 @@ const Cleaner: React.FC = () => {
         setScanData({
             ...scanData,
             items: scanData.items.map(item => {
+                if (select && item.path === 'RecycleBin://') return item;
                 if (selectedCategory === 'All' || item.category === selectedCategory) {
                     return { ...item, selected: select };
                 }
@@ -193,7 +201,7 @@ const Cleaner: React.FC = () => {
             <div className="flex justify-between items-center mb-5 shrink-0">
                 <div>
                     <h1 className="text-2xl font-bold text-white tracking-tight">System Junk</h1>
-                    <p className="text-[13px] text-[#86868B] mt-0.5">Remove application caches, system logs, crash dumps, and Recycle Bin items</p>
+                    <p className="text-[13px] text-[#86868B] mt-0.5">Scan files at least 24 hours old. Recycle Bin cleanup is separate.</p>
                 </div>
                 <div className="flex items-center space-x-3">
                     {/* Apple Style Toggle */}
@@ -269,12 +277,13 @@ const Cleaner: React.FC = () => {
                         </svg>
                         <div>
                             <h3 className="font-semibold text-[13px]">
-                                {cleanSummary.itemsRemoved > 0 ? 'Cleanup Completed' : 'Files Safely Skipped'}
+                                {cleanSummary.shredFailures ? 'Overwrite failed' : 'Cleanup results'}
                             </h3>
                             <p className="text-[11px] opacity-90">
-                                {cleanSummary.itemsRemoved > 0
-                                    ? `Reclaimed ${formatBytes(cleanSummary.bytesFreed)} across ${cleanSummary.itemsRemoved.toLocaleString()} items.${cleanSummary.skippedCount ? ` (${cleanSummary.skippedCount.toLocaleString()} locked files currently open were preserved).` : ''}`
-                                    : 'Selected items are locked by running software and were left untouched for safety.'}
+                                Removed {cleanSummary.itemsRemoved} items. Skipped {cleanSummary.skippedCount ?? 0}.
+                                {cleanSummary.recycleBinSkipped && ' Recycle Bin skipped. Rescan to review current contents.'}
+                                {!!cleanSummary.shreddedCount && ` Overwritten and removed: ${cleanSummary.shreddedCount}.`}
+                                {!!cleanSummary.shredFailures && ` Failed: ${cleanSummary.shredFailures}. These files may be partially overwritten.`}
                             </p>
                         </div>
                     </div>
@@ -296,7 +305,7 @@ const Cleaner: React.FC = () => {
                         </div>
                         <h2 className="text-[17px] font-semibold text-white mb-1">Clean System Storage</h2>
                         <p className="text-[13px] text-[#86868B] max-w-sm text-center">
-                            Scan to inspect user temporary files, crash traces, browser cache hierarchies, and empty the Recycle Bin.
+                            Scan to inspect user temporary files, crash traces, browser cache hierarchies, and review the optional Recycle Bin cleanup.
                         </p>
                     </div>
                 )}
@@ -449,7 +458,7 @@ const Cleaner: React.FC = () => {
                             {/* Mode badge */}
                             <div className="flex items-center space-x-2 px-3 py-1 rounded-full bg-white/[0.06] border border-white/[0.08] text-white text-[11px] font-semibold mb-6">
                                 <span className="w-2 h-2 rounded-full bg-[#0A84FF] animate-pulse"></span>
-                                <span>{secureShred ? '3-Pass Cryptographic Shredding' : 'Purging System Junk'}</span>
+                                <span>{secureShred ? 'Three-pass file overwrite' : 'Purging System Junk'}</span>
                             </div>
 
                             {/* Apple Circular Progress */}

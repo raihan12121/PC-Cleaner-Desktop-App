@@ -56,7 +56,7 @@ const Privacy: React.FC = () => {
             <div className="flex justify-between items-center mb-6 shrink-0">
                 <div>
                     <h1 className="text-2xl font-bold text-white tracking-tight">Privacy & Security</h1>
-                    <p className="text-[13px] text-[#86868B] mt-0.5">Purge tracking cookies, web history, and recent file activity records</p>
+                    <p className="text-[13px] text-[#86868B] mt-0.5">Clear default-profile cookies, browsing history, and Windows Recent shortcuts</p>
                 </div>
                 <div className="flex items-center space-x-3">
                     <button
@@ -114,7 +114,7 @@ const Privacy: React.FC = () => {
                     <div className="flex-1 flex flex-col items-center justify-center text-[#86868B]">
                         <div className="w-10 h-10 border-2 border-white/10 border-t-[#0A84FF] rounded-full animate-spin mb-3" />
                         <p className="text-[14px] font-semibold text-white">Inspecting Privacy Artifacts...</p>
-                        <p className="text-[12px] text-[#86868B] mt-1">Locating cookies, session files, and recent documents</p>
+                        <p className="text-[12px] text-[#86868B] mt-1">Locating cookies, browsing history, and recent shortcuts</p>
                     </div>
                 )}
 

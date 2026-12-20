@@ -63,7 +63,7 @@ export function registerIpcHandlers() {
 
     ipcMain.handle(IPC_CHANNELS.DB_RESET, async event => {
         if (!BrowserWindow.fromWebContents(event.sender)) return { error: 'Window not found' };
-        resetDatabase(); scanRegistry.clear(); await scheduler.loadSchedules(); return { success: true };
+        resetDatabase(); scanRegistry.clear(); return { success: true };
     });
     ipcMain.handle(IPC_CHANNELS.GET_VERSION, () => app.getVersion());
     ipcMain.on(IPC_CHANNELS.WINDOW_MINIMIZE, event => BrowserWindow.fromWebContents(event.sender)?.minimize());
@@ -100,7 +100,17 @@ export function registerIpcHandlers() {
             const cleanOptions = (options && typeof options === 'object') ? (options as { shred?: boolean }) : undefined;
             const validatedItems = validateCleanup(diskCleaner.moduleName, items, scanId);
             const result = await diskCleaner.clean(validatedItems, {
-                ...cleanOptions,
+                shred: cleanOptions?.shred === true,
+                confirmRecycleBin: async (count, bytes) => {
+                    const win = BrowserWindow.fromWebContents(event.sender);
+                    if (!win) return false;
+                    const choice = await dialog.showMessageBox(win, {
+                        type: 'warning', buttons: ['Keep items', 'Empty Recycle Bin'], defaultId: 0, cancelId: 0,
+                        message: `Permanently delete all ${count.toLocaleString()} items in the Recycle Bin?`,
+                        detail: `Current size is ${bytes.toLocaleString()} bytes. This empties the entire bin across all drives, including recently added items. It cannot be undone.`
+                    });
+                    return choice.response === 1;
+                },
                 onProgress: (progress) => {
                     if (!event.sender.isDestroyed()) {
                         event.sender.send(IPC_CHANNELS.CLEAN_PROGRESS, progress);
@@ -114,7 +124,20 @@ export function registerIpcHandlers() {
         }
     });
     ipcMain.handle(IPC_CHANNELS.DUPLICATE_SCAN, async (_, options: unknown) => { try { if (options !== undefined && (!options || typeof options !== 'object' || typeof (options as { directory?: unknown }).directory !== 'string')) return { error: 'Invalid duplicate scan options.' }; if (options && typeof (options as { directory?: unknown }).directory === 'string') assertExistingDirectory((options as { directory: string }).directory); const result = await duplicateFinder.scan(options as { directory: string } | undefined); const scanId = logScanResult({ module: duplicateFinder.moduleName, itemsFound: result.items.length, bytesFreed: result.totalBytes }); registerScan(duplicateFinder.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
-    ipcMain.handle(IPC_CHANNELS.DUPLICATE_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await duplicateFinder.clean(validateCleanup(duplicateFinder.moduleName, items, scanId)); logCleanHistory({ scanId: scanId as number, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed }); return result; } catch (e) { return { error: String(e) }; } });
+    ipcMain.handle(IPC_CHANNELS.DUPLICATE_CLEAN, async (_, items: unknown, scanId: unknown, allowAll: unknown) => {
+        try {
+            assertScanId(scanId);
+            const selection = validateCleanup(duplicateFinder.moduleName, items, scanId);
+            const scan = scanRegistry.get(scanId)?.items;
+            if (!scan) throw new Error('Scan expired. Please scan again.');
+            const ids = new Set(selection.map(item => item.id));
+            const result = await duplicateFinder.clean(scan.filter(item => ids.has(item.id)), {
+                scan, allowAll: allowAll === true
+            });
+            logCleanHistory({ scanId, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed });
+            return result;
+        } catch (e) { return { error: String(e) }; }
+    });
     ipcMain.handle(IPC_CHANNELS.DUPLICATE_ROLLBACK, async () => { try { await duplicateFinder.rollback(); return { success: true }; } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.REGISTRY_SCAN, async () => { try { const result = await registryCleaner.scan(); const scanId = logScanResult({ module: registryCleaner.moduleName, itemsFound: result.items.length, bytesFreed: result.totalBytes }); registerScan(registryCleaner.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.REGISTRY_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await registryCleaner.clean(validateCleanup(registryCleaner.moduleName, items, scanId)); logCleanHistory({ scanId: scanId as number, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed }); return result; } catch (e) { return { error: String(e) }; } });

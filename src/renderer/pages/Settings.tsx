@@ -42,10 +42,10 @@ const Settings: React.FC = () => {
     }, []);
 
     const handleReset = async () => {
-        if (confirm('Are you sure you want to clear all history and statistics? This cannot be undone.')) {
+        if (confirm('Are you sure you want to clear cleanup history and statistics? Backups and schedules will be kept. This cannot be undone.')) {
             try {
                 await resetData();
-                setScheduledScan(false);
+                // Schedules and recovery points are independent of history.
                 alert('Statistics and history have been cleared.');
             } catch (e) {
                 alert('Reset failed: ' + e);
@@ -73,7 +73,7 @@ const Settings: React.FC = () => {
                             <div className="mr-4">
                                 <div className="text-[13px] font-semibold text-white">Daily Automatic Maintenance</div>
                                 <div className="text-[11px] text-[#86868B] mt-0.5">
-                                    Silently purge system and user caches at 2:00 AM while PC Cleaner is running (Recycle Bin is safely excluded)
+                                    Clean caches at least 7 days old at 2:00 AM while PC Cleaner is running (Recycle Bin is safely excluded)
                                 </div>
                             </div>
                             <div
@@ -226,7 +226,7 @@ const Settings: React.FC = () => {
 
                     <div className="flex items-center justify-between">
                         <div className="mr-4">
-                            <div className="text-[13px] font-semibold text-white">Reset Telemetry Database</div>
+                            <div className="text-[13px] font-semibold text-white">Clear Cleanup History</div>
                             <div className="text-[11px] text-[#86868B] mt-0.5">
                                 Clear stored cleanup logs and reset performance statistics back to baseline
                             </div>
@@ -235,7 +235,7 @@ const Settings: React.FC = () => {
                             onClick={handleReset}
                             className="px-4 py-2 bg-[#FF453A]/10 text-[#FF453A] border border-[#FF453A]/25 hover:bg-[#FF453A]/20 rounded-xl text-[12px] font-semibold transition-all shrink-0"
                         >
-                            Reset Data
+                            Clear History
                         </button>
                     </div>
                 </div>

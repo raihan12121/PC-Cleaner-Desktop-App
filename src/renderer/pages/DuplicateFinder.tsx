@@ -74,7 +74,7 @@ const DuplicateFinder: React.FC = () => {
         if (confirm(confirmMsg)) {
             setCleaning(true);
             try {
-                const result = await window.api.invoke(IPC_CHANNELS.DUPLICATE_CLEAN, selected, scanData.scanId);
+                const result = await window.api.invoke(IPC_CHANNELS.DUPLICATE_CLEAN, selected, scanData.scanId, allCopiesSelected);
                 if (result && result.error) {
                     throw new Error(result.error);
                 }
@@ -209,7 +209,8 @@ const DuplicateFinder: React.FC = () => {
                 <div className="mb-4 p-3.5 bg-[#30D158]/10 border border-[#30D158]/25 rounded-xl text-[#30D158] text-[13px] flex items-center justify-between">
                     <div>
                         <span className="font-semibold">Duplicates Removed: </span>
-                        <span>Freed {formatBytes(cleanSummary.bytesFreed)} across {cleanSummary.itemsRemoved} redundant files.</span>
+                        <span>Freed {formatBytes(cleanSummary.bytesFreed)} across {cleanSummary.itemsRemoved} redundant files.
+                            {!!cleanSummary.skippedCount && ` Skipped ${cleanSummary.skippedCount}. Rescan to verify remaining copies.`}</span>
                     </div>
                     <span className="text-[11px] text-white/70">Reconstructable via rollback</span>
                 </div>

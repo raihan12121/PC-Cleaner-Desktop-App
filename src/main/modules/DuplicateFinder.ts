@@ -103,7 +103,7 @@ export class DuplicateFinder extends BaseModule {
                 }
             }
 
-            for (const exactMatches of sha256Groups.values()) {
+            for (const [digest, exactMatches] of sha256Groups) {
                 if (exactMatches.length < 2) continue;
                 groupId++;
 
@@ -124,7 +124,7 @@ export class DuplicateFinder extends BaseModule {
                             size: stat.size,
                             category: `Duplicate Set ${groupId}`,
                             selected: i > 0, // Select all but the first one for deletion
-                            metadata: { rootDir: targetDir }
+                            metadata: { rootDir: targetDir, digest, dev: stat.dev, ino: stat.ino, mtimeMs: stat.mtimeMs }
                         });
                     } catch (e) {
                         // ignore
@@ -136,7 +136,36 @@ export class DuplicateFinder extends BaseModule {
         return { items, totalBytes };
     }
 
-    async clean(items: ScanItem[]): Promise<CleanResult> {
+    private async unchanged(item: ScanItem, checkContent = true): Promise<boolean> {
+        const meta = item.metadata;
+        if (!meta?.digest || !meta.rootDir) return false;
+        await assertSafeFile(item.path, meta.rootDir);
+        const stat = await fs.promises.lstat(item.path);
+        return stat.size === item.size && stat.mtimeMs === meta.mtimeMs &&
+            stat.dev === meta.dev && stat.ino === meta.ino &&
+            (!checkContent || await this.getFileHash(item.path, 'sha256') === meta.digest);
+    }
+
+    private cleaning = false;
+
+    async clean(items: ScanItem[], options?: { scan: ScanItem[]; allowAll?: boolean }): Promise<CleanResult> {
+        if (this.cleaning) throw new Error('Duplicate cleanup is already running.');
+        this.cleaning = true;
+        try {
+            return await this.removeVerified(items, options?.scan ?? [], options?.allowAll === true);
+        } finally {
+            this.cleaning = false;
+        }
+    }
+
+    private async removeVerified(items: ScanItem[], scan: ScanItem[], allowAll: boolean): Promise<CleanResult> {
+        const selected = new Set(items.map(item => item.id));
+        const groups = new Map<string, ScanItem[]>();
+        for (const item of scan) {
+            const group = groups.get(item.category) ?? [];
+            group.push(item);
+            groups.set(item.category, group);
+        }
         let itemsRemoved = 0;
         let bytesFreed = 0;
         let skippedCount = 0;
@@ -150,16 +179,24 @@ export class DuplicateFinder extends BaseModule {
         for (const item of items) {
             try {
                 if (fs.existsSync(item.path)) {
-                    const allowedRoot = (item.metadata && typeof item.metadata.rootDir === 'string')
-                        ? item.metadata.rootDir
-                        : app.getPath('downloads');
-                    await assertSafeFile(item.path, allowedRoot);
+                    const group = groups.get(item.category) ?? [];
+                    const keeper = group.find(candidate => !selected.has(candidate.id));
+                    if (group.length < 2 || (!keeper && !allowAll) || !await this.unchanged(item) ||
+                        (keeper && (keeper.metadata.digest !== item.metadata.digest || !await this.unchanged(keeper)))) {
+                        skippedCount++;
+                        continue;
+                    }
 
                     const fileId = `${Date.now()}_${crypto.randomUUID()}`;
                     const backupPath = path.join(restoreDir, `${fileId}_${item.name}`);
                     const metaPath = path.join(restoreDir, `${fileId}_${item.name}.meta.json`);
 
-                    await fs.promises.copyFile(item.path, backupPath);
+                    await fs.promises.copyFile(item.path, backupPath, fs.constants.COPYFILE_EXCL);
+                    if (await this.getFileHash(backupPath, 'sha256') !== item.metadata.digest) {
+                        await fs.promises.unlink(backupPath);
+                        skippedCount++;
+                        continue;
+                    }
                     await fs.promises.writeFile(metaPath, JSON.stringify({
                         originalPath: item.path,
                         name: item.name,
@@ -169,7 +206,12 @@ export class DuplicateFinder extends BaseModule {
 
                     logRestorePoint({ module: this.moduleName, filePath: backupPath });
 
-                    // Delete original
+                    // The copy and metadata writes can take time. Recheck both paths before removal.
+                    if ((keeper && !await this.unchanged(keeper)) || !await this.unchanged(item) ||
+                        (keeper && !await this.unchanged(keeper, false)) || !await this.unchanged(item, false)) {
+                        skippedCount++;
+                        continue;
+                    }
                     await fs.promises.unlink(item.path);
                     itemsRemoved++;
                     bytesFreed += item.size;

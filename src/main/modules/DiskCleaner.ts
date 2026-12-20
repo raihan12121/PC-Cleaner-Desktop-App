@@ -25,7 +25,23 @@ export interface CleanProgress {
     skippedCount: number;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function eligibleForCleanup(name: string, stat: fs.Stats, scheduled = false): boolean {
+    if (!stat.isFile() || stat.nlink !== 1 || /^~\$|(?:^|\.)(?:lock|lck|part|crdownload|partial)$/i.test(name)) return false;
+    const lastChange = Math.max(stat.birthtimeMs, stat.mtimeMs);
+    return lastChange > 0 && Date.now() - lastChange >= (scheduled ? 7 : 1) * DAY_MS;
+}
+
+interface DiskCleanResult extends CleanResult {
+    shreddedCount: number;
+    shredFailures: number;
+    recycleBinSkipped: boolean;
+}
+
 export interface DiskCleanOptions {
+    confirmRecycleBin?: (count: number, bytes: number) => Promise<boolean>;
+    scheduled?: boolean;
     shred?: boolean;
     excludeRecycleBin?: boolean;
     onProgress?: (progress: CleanProgress) => void;
@@ -99,7 +115,7 @@ export class DiskCleaner extends BaseModule {
         return validRoots;
     }
 
-    private async walkDir(dir: string, category: string, maxDepth = 8, currentDepth = 0): Promise<ScanItem[]> {
+    private async walkDir(dir: string, category: string, scheduled = false, maxDepth = 8, currentDepth = 0): Promise<ScanItem[]> {
         const items: ScanItem[] = [];
         if (currentDepth > maxDepth) return items;
 
@@ -116,10 +132,11 @@ export class DiskCleaner extends BaseModule {
                 const fullPath = path.join(dir, entry.name);
                 try {
                     if (entry.isDirectory()) {
-                        const subItems = await this.walkDir(fullPath, category, maxDepth, currentDepth + 1);
+                        const subItems = await this.walkDir(fullPath, category, scheduled, maxDepth, currentDepth + 1);
                         items.push(...subItems);
                     } else {
-                        const stat = await fs.promises.stat(fullPath);
+                        const stat = await fs.promises.lstat(fullPath);
+                        if (!eligibleForCleanup(entry.name, stat, scheduled)) continue;
                         items.push({
                             id: Buffer.from(fullPath).toString('base64'),
                             path: fullPath,
@@ -127,7 +144,7 @@ export class DiskCleaner extends BaseModule {
                             size: Math.max(0, stat.size || 0),
                             category,
                             selected: true,
-                            metadata: { rootDir: dir }
+                            metadata: { rootDir: dir, mtimeMs: stat.mtimeMs, ino: stat.ino, dev: stat.dev }
                         });
                     }
                 } catch {
@@ -145,11 +162,14 @@ export class DiskCleaner extends BaseModule {
 
         try {
             const psScript = `
+                $ErrorActionPreference = 'Stop'
+                $paths = New-Object 'System.Collections.Generic.List[string]'
                 $rb = (New-Object -ComObject Shell.Application).NameSpace(0xa)
                 $count = 0
                 $totalSize = [int64]0
                 if ($rb) {
                     foreach ($item in $rb.Items()) {
+                        $paths.Add([string]$item.Path)
                         $count++
                         $s = [int64]$item.Size
                         if ($s -lt 0) {
@@ -158,7 +178,7 @@ export class DiskCleaner extends BaseModule {
                         $totalSize += [math]::Max([int64]0, $s)
                     }
                 }
-                [PSCustomObject]@{ Count = $count; Size = [math]::Max([int64]0, $totalSize) } | ConvertTo-Json
+                [PSCustomObject]@{ Count = $count; Paths = $paths.ToArray(); Size = [math]::Max([int64]0, $totalSize) } | ConvertTo-Json
             `;
             const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript]);
             if (stdout.trim()) {
@@ -166,15 +186,16 @@ export class DiskCleaner extends BaseModule {
                 const count = Math.max(0, Number(parsed.Count) || 0);
                 const size = Math.max(0, Number(parsed.Size) || 0);
 
-                if (count > 0 || size > 0) {
+                if (count > 0 && Array.isArray(parsed.Paths) && parsed.Paths.length === count) {
+                    const snapshot = crypto.createHash('sha256').update(JSON.stringify(parsed.Paths.sort())).digest('hex');
                     return {
                         id: 'recycle_bin_windows',
                         path: 'RecycleBin://',
                         name: `Windows Recycle Bin (${count} item${count === 1 ? '' : 's'})`,
                         size,
                         category: 'Recycle Bin',
-                        selected: true,
-                        metadata: { isRecycleBin: true, count }
+                        selected: false,
+                        metadata: { isRecycleBin: true, count, snapshot }
                     };
                 }
             }
@@ -184,7 +205,7 @@ export class DiskCleaner extends BaseModule {
         return null;
     }
 
-    async scan(options?: { excludeRecycleBin?: boolean }): Promise<ScanResult> {
+    async scan(options?: DiskCleanOptions): Promise<ScanResult> {
         const items: ScanItem[] = [];
         const isWin = os.platform() === 'win32';
 
@@ -229,7 +250,7 @@ export class DiskCleaner extends BaseModule {
 
         // Run scans in parallel
         const results = await Promise.all(
-            scanTargets.map(target => this.walkDir(target.dir, target.category))
+            scanTargets.map(target => this.walkDir(target.dir, target.category, options?.scheduled))
         );
 
         for (const list of results) {
@@ -264,14 +285,16 @@ export class DiskCleaner extends BaseModule {
         return { items: uniqueItems, totalBytes };
     }
 
-    private async secureDelete(filePath: string): Promise<void> {
-        const stat = await fs.promises.stat(filePath);
-        await fs.promises.chmod(filePath, 0o666).catch(() => { /* ignore chmod error */ });
-
-        if (stat.size > 0) {
+    private async secureDelete(filePath: string, expected: fs.Stats): Promise<void> {
+        const fd = await fs.promises.open(filePath, 'r+');
+        try {
+            const stat = await fd.stat();
+            if (!stat.isFile() || stat.nlink !== 1 || stat.dev !== expected.dev || stat.ino !== expected.ino ||
+                stat.size !== expected.size || stat.mtimeMs !== expected.mtimeMs) {
+                throw new Error('Overwrite target changed');
+            }
             const chunkSize = Math.min(stat.size, 65536);
-            const fd = await fs.promises.open(filePath, 'r+');
-            try {
+            if (stat.size > 0) {
                 // 3-Pass Overwrite: Pass 1 (0x00 zeros), Pass 2 (0xFF ones), Pass 3 (cryptographic random)
                 const zeroBuf = Buffer.alloc(chunkSize, 0x00);
                 const oneBuf = Buffer.alloc(chunkSize, 0xff);
@@ -283,44 +306,40 @@ export class DiskCleaner extends BaseModule {
                         const toWrite = Math.min(chunkSize, stat.size - written);
                         const buf = passBuffer ? passBuffer.subarray(0, toWrite) : crypto.randomBytes(toWrite);
                         const { bytesWritten } = await fd.write(buf, 0, toWrite, written);
-                        if (bytesWritten === 0) break;
+                        if (bytesWritten === 0) throw new Error('Incomplete overwrite');
                         written += bytesWritten;
                     }
                     await fd.sync();
                 }
-            } finally {
-                await fd.close();
             }
+            if ((await fd.stat()).size !== stat.size) throw new Error('File size changed');
+        } finally {
+            await fd.close();
         }
+        const current = await fs.promises.lstat(filePath);
+        if (!current.isFile() || current.dev !== expected.dev || current.ino !== expected.ino ||
+            current.size !== expected.size || current.nlink !== 1) throw new Error('Deletion target changed');
         await fs.promises.unlink(filePath);
     }
 
-    private async cleanSingleFile(item: ScanItem, allowedRoots: string[], shred: boolean): Promise<{ success: boolean; actuallyFreed: boolean }> {
+    private async cleanSingleFile(item: ScanItem, allowedRoots: string[], shred: boolean, scheduled = false): Promise<{ success: boolean; actuallyFreed: boolean }> {
         try {
             await assertSafeFileInRoots(item.path, allowedRoots);
-            if (!fs.existsSync(item.path)) {
-                return { success: true, actuallyFreed: false }; // Already gone
+            const stat = await fs.promises.lstat(item.path);
+            const meta = item.metadata;
+            if (!eligibleForCleanup(item.name, stat, scheduled) || stat.size !== item.size ||
+                (meta?.mtimeMs !== undefined && (stat.mtimeMs !== meta.mtimeMs || stat.ino !== meta.ino || stat.dev !== meta.dev))) {
+                return { success: true, actuallyFreed: false };
             }
-
-            // Remove read-only attribute on Windows
-            await fs.promises.chmod(item.path, 0o666).catch(() => { /* ignore */ });
 
             if (shred) {
-                try {
-                    await this.secureDelete(item.path);
-                    return { success: true, actuallyFreed: true };
-                } catch (shredErr) {
-                    console.warn(`Secure shred overwrite failed for ${item.path}; falling back to standard deletion:`, shredErr);
-                    await fs.promises.chmod(item.path, 0o666).catch(() => { /* ignore */ });
-                    await fs.promises.unlink(item.path);
-                    return { success: true, actuallyFreed: true };
-                }
+                await this.secureDelete(item.path, stat);
             } else {
                 await fs.promises.unlink(item.path);
-                return { success: true, actuallyFreed: true };
             }
+            return { success: true, actuallyFreed: true };
         } catch {
-            // File is locked or in-use by an active process
+            // Leave the path in place on validation, overwrite or deletion failure.
             return { success: false, actuallyFreed: false };
         }
     }
@@ -346,11 +365,13 @@ export class DiskCleaner extends BaseModule {
         }
     }
 
-    async clean(items: ScanItem[], options?: DiskCleanOptions): Promise<CleanResult> {
+    async clean(items: ScanItem[], options?: DiskCleanOptions): Promise<DiskCleanResult> {
         let itemsRemoved = 0;
         let bytesFreed = 0;
         let skippedCount = 0;
         let processed = 0;
+        let shredFailures = 0;
+        let shreddedCount = 0;
         const total = items.length;
         const totalBytes = items.reduce((acc, i) => acc + (i.size || 0), 0);
         const removedItemIds: string[] = [];
@@ -372,13 +393,16 @@ export class DiskCleaner extends BaseModule {
 
         // Separate Recycle Bin from normal files
         const normalFiles: ScanItem[] = [];
-        let hasRecycleBin = false;
+        let recycleBinSkipped = false;
         let recycleBinItem: ScanItem | null = null;
 
         for (const item of items) {
             if (item.metadata?.isRecycleBin || item.path === 'RecycleBin://') {
-                if (!options?.excludeRecycleBin) {
-                    hasRecycleBin = true;
+                if (shred || options?.scheduled || options?.excludeRecycleBin || !item.selected || !options?.confirmRecycleBin) {
+                    recycleBinSkipped = true;
+                    skippedCount++;
+                    processed++;
+                } else {
                     recycleBinItem = item;
                 }
             } else {
@@ -387,23 +411,28 @@ export class DiskCleaner extends BaseModule {
         }
 
         // Clean Recycle Bin if selected
-        if (hasRecycleBin && recycleBinItem) {
+        if (recycleBinItem && options?.confirmRecycleBin) {
             try {
-                if (os.platform() === 'win32') {
+                const current = await this.scanRecycleBin();
+                if (current && await options.confirmRecycleBin(current.metadata.count, current.size)) {
+                    const verified = await this.scanRecycleBin();
+                    if (!verified || verified.size !== current.size || verified.metadata.snapshot !== current.metadata.snapshot) {
+                        throw new Error('Recycle Bin contents changed during confirmation.');
+                    }
                     await execFileAsync('powershell.exe', [
-                        '-NoProfile',
-                        '-NonInteractive',
-                        '-Command',
-                        'Clear-RecycleBin -Force -ErrorAction Stop'
+                        '-NoProfile', '-NonInteractive', '-Command', 'Clear-RecycleBin -Force -ErrorAction Stop'
                     ]);
+                    itemsRemoved++;
+                    bytesFreed += verified.size;
+                    removedItemIds.push(recycleBinItem.id);
+                } else {
+                    recycleBinSkipped = true;
                 }
-                itemsRemoved++;
-                bytesFreed += recycleBinItem.size;
-                removedItemIds.push(recycleBinItem.id);
             } catch (e) {
                 console.warn('Failed to empty Recycle Bin:', e);
-                skippedCount++;
+                recycleBinSkipped = true;
             }
+            if (recycleBinSkipped) skippedCount++;
             processed++;
             options?.onProgress?.({
                 processed,
@@ -429,7 +458,7 @@ export class DiskCleaner extends BaseModule {
             const batch = normalFiles.slice(i, i + CONCURRENCY);
             const results = await Promise.all(
                 batch.map(async item => {
-                    const status = await this.cleanSingleFile(item, allowedRoots, shred);
+                    const status = await this.cleanSingleFile(item, allowedRoots, shred, options?.scheduled);
                     return { item, ...status };
                 })
             );
@@ -440,6 +469,9 @@ export class DiskCleaner extends BaseModule {
                     bytesFreed += item.size;
                     removedItemIds.push(item.id);
                     touchedDirs.add(path.dirname(item.path));
+                    if (shred) shreddedCount++;
+                } else if (shred && !success) {
+                    shredFailures++;
                 } else {
                     skippedCount++;
                 }
@@ -492,7 +524,10 @@ export class DiskCleaner extends BaseModule {
             bytesFreed,
             skippedCount,
             removedItemIds,
-            success: true
+            recycleBinSkipped,
+            shreddedCount,
+            shredFailures,
+            success: shredFailures === 0
         };
     }
 

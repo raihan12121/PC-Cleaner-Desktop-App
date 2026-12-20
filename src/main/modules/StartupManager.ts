@@ -7,6 +7,7 @@ import { app } from 'electron';
 import { quotePowerShell } from '../validation';
 import { logRestorePoint } from '../database/queries';
 import os from 'os';
+import { randomUUID } from 'crypto';
 
 const execFileAsync = promisify(execFile);
 
@@ -87,16 +88,23 @@ export class StartupManager extends BaseModule {
 
         // 1. Create a backup of startup items before removing them
         const backupDir = path.join(app.getPath('userData'), 'restore', 'startup');
-        if (!fs.existsSync(backupDir)) {
-            await fs.promises.mkdir(backupDir, { recursive: true });
-        }
-
-        const backupSessionFile = path.join(backupDir, `startup_${Date.now()}.json`);
+        const backupSessionFile = path.join(backupDir, `startup_${Date.now()}_${randomUUID()}.json`);
+        const pending = backupSessionFile + '.pending';
         try {
-            await fs.promises.writeFile(backupSessionFile, JSON.stringify(items, null, 2), 'utf8');
+            await fs.promises.mkdir(backupDir, { recursive: true });
+            const data = JSON.stringify(items, null, 2);
+            await fs.promises.writeFile(pending, data, { encoding: 'utf8', flag: 'wx', flush: true });
+            if (await fs.promises.readFile(pending, 'utf8') !== data) {
+                throw new Error('Startup backup verification failed.');
+            }
+            await fs.promises.rename(pending, backupSessionFile);
             logRestorePoint({ module: this.moduleName, filePath: backupSessionFile });
         } catch (backupErr) {
-            console.warn('Failed to save startup restore backup:', backupErr);
+            await fs.promises.unlink(pending).catch((): void => { /* No pending file after rename. */ });
+            return {
+                success: false, itemsRemoved: 0, bytesFreed: 0, skippedCount: items.length,
+                error: `No startup entries removed. Could not save backup. ${String(backupErr)}`
+            };
         }
 
         const validItems = items.filter(item => item.category === 'Registry (HKCU Run)' && item.name.length > 0);

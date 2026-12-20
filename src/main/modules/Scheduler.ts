@@ -45,14 +45,14 @@ export class Scheduler extends BaseModule {
 
             if (cleaner) {
                 // Scheduled automatic cleanups exclude the Recycle Bin to prevent unexpected data loss
-                const scan = await cleaner.scan({ excludeRecycleBin: true });
+                const scan = await cleaner.scan({ excludeRecycleBin: true, scheduled: true });
                 if (scan.items.length > 0) {
                     const scanId = logScanResult({
                         module: cleaner.moduleName,
                         itemsFound: scan.items.length,
                         bytesFreed: scan.totalBytes
                     });
-                    const result = await cleaner.clean(scan.items, { excludeRecycleBin: true });
+                    const result = await cleaner.clean(scan.items, { excludeRecycleBin: true, scheduled: true });
                     logCleanHistory({
                         scanId,
                         itemsRemoved: result.itemsRemoved,

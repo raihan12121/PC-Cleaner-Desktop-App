@@ -108,16 +108,18 @@ describe('Database layer', () => {
         expect(afterDelete.find(s => s.module === 'DiskCleaner')).toBeUndefined();
     });
 
-    it('resetDatabase clears tables and removes physical restore directory', () => {
+    it('clears only scan history and preserves schedules and restore data', () => {
         const restoreDir = path.join(tempUserData, 'restore');
         fs.mkdirSync(restoreDir, { recursive: true });
         fs.writeFileSync(path.join(restoreDir, 'test-backup.reg'), 'reg content');
         expect(fs.existsSync(restoreDir)).toBe(true);
 
+        saveSchedule('DiskCleaner', '0 2 * * *', true);
+        const exec = vi.mocked(getDb().exec);
+        exec.mockClear();
         resetDatabase();
-
-        expect(fs.existsSync(restoreDir)).toBe(false);
-        const schedules = getSchedules();
-        expect(schedules.length).toBe(0);
+        expect(exec.mock.calls).toEqual([['DELETE FROM scan_results']]);
+        expect(fs.readFileSync(path.join(restoreDir, 'test-backup.reg'), 'utf8')).toBe('reg content');
+        expect(getSchedules()).toHaveLength(1);
     });
 });

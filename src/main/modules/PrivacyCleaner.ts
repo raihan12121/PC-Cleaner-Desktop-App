@@ -2,113 +2,72 @@ import { BaseModule, ScanItem, ScanResult, CleanResult } from './BaseModule';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { canonicalizePath } from '../validation';
+interface PrivacyTarget {
+    id: string;
+    name: string;
+    path: string;
+    category: 'OS Privacy' | 'Browser Privacy';
+}
+
+function pathKey(file: string): string {
+    const resolved = path.resolve(file);
+    return os.platform() === 'win32' ? resolved.toLowerCase() : resolved;
+}
 
 export class PrivacyCleaner extends BaseModule {
     readonly moduleName = 'PrivacyCleaner';
 
-    private async getDirectorySize(dir: string, maxDepth = 6, currentDepth = 0): Promise<number> {
-        let size = 0;
-        if (currentDepth > maxDepth) return size;
-        try {
-            if (!fs.existsSync(dir)) return size;
-            const entries = await fs.promises.readdir(dir, { withFileTypes: true });
-            for (const entry of entries) {
-                if (entry.isSymbolicLink()) continue;
-                const fullPath = path.join(dir, entry.name);
-                try {
-                    if (entry.isDirectory()) {
-                        size += await this.getDirectorySize(fullPath, maxDepth, currentDepth + 1);
-                    } else {
-                        const stat = await fs.promises.stat(fullPath);
-                        size += stat.size;
-                    }
-                } catch { /* ignore */ }
-            }
-        } catch { /* ignore */ }
-        return size;
-    }
-
-    private getAllowedRoots(): string[] {
-        const isWin = os.platform() === 'win32';
-        const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-        const roots: string[] = [];
-
-        if (isWin) {
-            roots.push(
-                path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'Network'),
-                path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'History'),
-                path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'History-journal'),
-                path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'Visited Links'),
-                path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'Network'),
-                path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'History'),
-                path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'History-journal'),
-                path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'Visited Links'),
-                path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'Network'),
-                path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'History'),
-                path.join(os.homedir(), 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Recent')
-            );
-        } else {
-            roots.push(
-                path.join(os.homedir(), '.config', 'google-chrome', 'Default', 'Network'),
-                path.join(os.homedir(), '.config', 'google-chrome', 'Default', 'History')
-            );
+    private async targets(): Promise<PrivacyTarget[]> {
+        const windows = os.platform() === 'win32';
+        const home = os.homedir();
+        const local = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
+        const profiles = windows ? [
+            ['Chrome', path.join(local, 'Google', 'Chrome', 'User Data', 'Default')],
+            ['Edge', path.join(local, 'Microsoft', 'Edge', 'User Data', 'Default')],
+            ['Brave', path.join(local, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default')]
+        ] : [['Chrome', path.join(home, '.config', 'google-chrome', 'Default')]];
+        const targets: PrivacyTarget[] = [];
+        for (const [browser, profile] of profiles) {
+            const id = browser.toLowerCase();
+            targets.push({
+                id: id + '_cookies', name: browser + ' Cookies',
+                path: path.join(profile, 'Network', 'Cookies'), category: 'Browser Privacy'
+            }, {
+                id: id + '_history', name: browser + ' Browsing History',
+                path: path.join(profile, 'History'), category: 'Browser Privacy'
+            });
         }
-
-        return roots;
+        if (windows) {
+            const recent = path.join(home, 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Recent');
+            if (fs.existsSync(recent) && pathKey(await fs.promises.realpath(recent)) === pathKey(recent)) {
+                for (const entry of await fs.promises.readdir(recent, { withFileTypes: true })) {
+                    if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.lnk')) continue;
+                    targets.push({
+                        id: 'recent_' + entry.name, name: 'Recent shortcut — ' + entry.name,
+                        path: path.join(recent, entry.name), category: 'OS Privacy'
+                    });
+                }
+            }
+        }
+        return targets;
     }
 
     async scan(): Promise<ScanResult> {
         const items: ScanItem[] = [];
-        const isWin = os.platform() === 'win32';
         let totalBytes = 0;
-
-        const pathsToCheck: Array<{ id: string; name: string; path: string; category: string }> = [];
-
-        if (isWin) {
-            const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
-            // Chrome
-            pathsToCheck.push({ id: 'chrome_cookies', name: 'Chrome Cookies & Sessions', path: path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'Network'), category: 'Browser Privacy' });
-            pathsToCheck.push({ id: 'chrome_history', name: 'Chrome Browsing History', path: path.join(localAppData, 'Google', 'Chrome', 'User Data', 'Default', 'History'), category: 'Browser Privacy' });
-            // Edge
-            pathsToCheck.push({ id: 'edge_cookies', name: 'Edge Cookies & Sessions', path: path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'Network'), category: 'Browser Privacy' });
-            pathsToCheck.push({ id: 'edge_history', name: 'Edge Browsing History', path: path.join(localAppData, 'Microsoft', 'Edge', 'User Data', 'Default', 'History'), category: 'Browser Privacy' });
-            // Brave
-            pathsToCheck.push({ id: 'brave_cookies', name: 'Brave Cookies & Sessions', path: path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'Network'), category: 'Browser Privacy' });
-            pathsToCheck.push({ id: 'brave_history', name: 'Brave Browsing History', path: path.join(localAppData, 'BraveSoftware', 'Brave-Browser', 'User Data', 'Default', 'History'), category: 'Browser Privacy' });
-            // OS Recent
-            pathsToCheck.push({ id: 'recent_docs', name: 'Recent Documents', path: path.join(os.homedir(), 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Recent'), category: 'OS Privacy' });
-        } else {
-            pathsToCheck.push({ id: 'chrome_cookies', name: 'Chrome Cookies & Sessions', path: path.join(os.homedir(), '.config', 'google-chrome', 'Default', 'Network'), category: 'Browser Privacy' });
-            pathsToCheck.push({ id: 'chrome_history', name: 'Chrome Browsing History', path: path.join(os.homedir(), '.config', 'google-chrome', 'Default', 'History'), category: 'Browser Privacy' });
-        }
-
-        for (const p of pathsToCheck) {
-            if (fs.existsSync(p.path)) {
-                let size = 0;
-                try {
-                    const stat = await fs.promises.stat(p.path);
-                    if (stat.isDirectory()) {
-                        size = await this.getDirectorySize(p.path);
-                    } else {
-                        size = stat.size;
-                    }
-                } catch {
-                    size = 0;
-                }
-
+        for (const target of await this.targets()) {
+            try {
+                const stat = await fs.promises.lstat(target.path);
+                if (!stat.isFile() || pathKey(await fs.promises.realpath(target.path)) !== pathKey(target.path)) continue;
                 items.push({
-                    id: p.id,
-                    name: p.name,
-                    path: p.path,
-                    size,
-                    category: p.category,
-                    selected: true
+                    ...target, size: stat.size, selected: true,
+                    metadata: { dev: stat.dev, ino: stat.ino, mtimeMs: stat.mtimeMs }
                 });
-                totalBytes += size;
+                totalBytes += stat.size;
+            } catch (error) {
+                if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
             }
         }
-
         return { items, totalBytes };
     }
 
@@ -116,65 +75,30 @@ export class PrivacyCleaner extends BaseModule {
         let itemsRemoved = 0;
         let bytesFreed = 0;
         let skippedCount = 0;
-
-        const allowedRoots = this.getAllowedRoots();
-
+        const allowed = new Map((await this.targets()).map(target => [pathKey(target.path), target]));
         for (const item of items) {
             try {
-                const normItem = canonicalizePath(item.path);
-                const isAllowed = allowedRoots.some(root => canonicalizePath(root) === normItem);
-                if (!isAllowed) throw new Error('Privacy path is not a recognized cleanup target.');
-
-                if (!fs.existsSync(item.path)) {
+                const target = allowed.get(pathKey(item.path));
+                if (!target || target.id !== item.id || !item.selected ||
+                    pathKey(await fs.promises.realpath(target.path)) !== pathKey(target.path)) {
                     skippedCount++;
                     continue;
                 }
-
-                // If cleaning Recent Documents, clean only the files INSIDE the directory,
-                // do NOT delete the Recent folder itself to avoid breaking Explorer Quick Access
-                if (path.basename(item.path).toLowerCase() === 'recent') {
-                    const entries = await fs.promises.readdir(item.path, { withFileTypes: true });
-                    let recentFreed = 0;
-                    let recentFilesDeleted = 0;
-                    for (const entry of entries) {
-                        const full = path.join(item.path, entry.name);
-                        try {
-                            let fileSize = 0;
-                            try {
-                                const stat = await fs.promises.stat(full);
-                                fileSize = stat.size;
-                            } catch {
-                                // stat error
-                            }
-                            if (entry.isDirectory()) {
-                                await fs.promises.rm(full, { recursive: true, force: true });
-                            } else {
-                                await fs.promises.unlink(full);
-                            }
-                            recentFilesDeleted++;
-                            recentFreed += fileSize;
-                        } catch {
-                            // File locked or in-use
-                        }
-                    }
-                    if (recentFilesDeleted > 0 || entries.length === 0) {
-                        itemsRemoved++;
-                        bytesFreed += (recentFreed > 0 ? recentFreed : item.size);
-                    } else {
-                        skippedCount++;
-                    }
+                // Preserve databases with outstanding SQLite state and all unrelated profile data.
+                if (target.category === 'Browser Privacy' &&
+                    ['-wal', '-shm', '-journal'].some(suffix => fs.existsSync(target.path + suffix))) {
+                    skippedCount++;
                     continue;
                 }
-
-                // File vs Directory cleanup
-                const stat = await fs.promises.stat(item.path);
-                if (stat.isDirectory()) {
-                    await fs.promises.rm(item.path, { recursive: true, force: true });
-                } else {
-                    await fs.promises.unlink(item.path);
+                const stat = await fs.promises.lstat(target.path);
+                if (!stat.isFile() || stat.dev !== item.metadata?.dev || stat.ino !== item.metadata?.ino ||
+                    stat.mtimeMs !== item.metadata?.mtimeMs || stat.size !== item.size) {
+                    skippedCount++;
+                    continue;
                 }
+                await fs.promises.unlink(target.path);
                 itemsRemoved++;
-                bytesFreed += item.size;
+                bytesFreed += stat.size;
             } catch (e) {
                 console.warn(`Could not clean privacy path ${item.path} (app may be open):`, e);
                 skippedCount++;

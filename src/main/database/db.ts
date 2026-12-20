@@ -76,24 +76,7 @@ const createTables = () => {
   `);
 };
 
-export const resetDatabase = (clearBackups = true) => {
-    if (!db) return;
-    db.exec(`
-    DROP TABLE IF EXISTS clean_history;
-    DROP TABLE IF EXISTS scan_results;
-    DROP TABLE IF EXISTS restore_points;
-    DROP TABLE IF EXISTS schedules;
-  `);
-    createTables();
-
-    if (clearBackups) {
-        try {
-            const restoreDir = path.join(app.getPath('userData'), 'restore');
-            if (fs.existsSync(restoreDir)) {
-                fs.rmSync(restoreDir, { recursive: true, force: true });
-            }
-        } catch (e) {
-            console.warn('Could not remove restore directory during reset:', e);
-        }
-    }
+// scan_results owns clean_history through ON DELETE CASCADE.
+export const resetDatabase = () => {
+    getDb().exec('DELETE FROM scan_results');
 };
