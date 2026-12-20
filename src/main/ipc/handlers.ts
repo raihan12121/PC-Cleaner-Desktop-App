@@ -22,11 +22,12 @@ import { ScanItem } from '../modules/BaseModule';
 import { getScanResults, getScanTimeline, getSchedules, deleteSchedule, logCleanHistory, logScanResult, saveSchedule } from '../database/queries';
 import { assertExistingDirectory, assertScanId, assertScanItems } from '../validation';
 
+const SCAN_TTL_MS = 30 * 60 * 1000;
 const scanRegistry = new Map<number, { module: string; items: ScanItem[]; timestamp: number }>();
 function registerScan(module: string, items: ScanItem[], scanId: number): void {
     const now = Date.now();
     for (const [id, scan] of scanRegistry.entries()) {
-        if (now - scan.timestamp > 30 * 60 * 1000) {
+        if (now - scan.timestamp >= SCAN_TTL_MS) {
             scanRegistry.delete(id);
         }
     }
@@ -39,6 +40,10 @@ function registerScan(module: string, items: ScanItem[], scanId: number): void {
 function validateCleanup(module: string, items: unknown, scanId: unknown): ScanItem[] {
     assertScanItems(items); assertScanId(scanId);
     const scan = scanRegistry.get(scanId);
+    if (scan && Date.now() - scan.timestamp >= SCAN_TTL_MS) {
+        scanRegistry.delete(scanId);
+        throw new Error('Scan has expired. Please scan again.');
+    }
     if (!scan || scan.module !== module) throw new Error('Scan has expired. Please scan again.');
     const valid = new Map(scan.items.map(item => [item.id, item]));
     const verified: ScanItem[] = [];
@@ -47,13 +52,25 @@ function validateCleanup(module: string, items: unknown, scanId: unknown): ScanI
         if (!original || original.path !== item.path || original.name !== item.name || original.category !== item.category) {
             throw new Error('Cleanup item was not produced by the requested scan.');
         }
+        valid.delete(item.id);
         // Enforce verified metadata from original scan
         verified.push({
-            ...item,
-            metadata: original.metadata
+            ...original,
+            selected: item.selected
         });
     }
     return verified;
+}
+
+function recordCleanup(scanId: unknown, result: import('../modules/BaseModule').CleanResult) {
+    assertScanId(scanId);
+    const scan = scanRegistry.get(scanId);
+    if (scan) {
+        const removed = new Set(result.removedItemIds);
+        scan.items = scan.items.filter(item => !removed.has(item.id));
+        if (!scan.items.length) scanRegistry.delete(scanId);
+    }
+    logCleanHistory({ scanId, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed });
 }
 
 function handleMaintenance(channel: string, handler: Parameters<typeof ipcMain.handle>[1]) {
@@ -123,7 +140,7 @@ export function registerIpcHandlers() {
                     }
                 }
             });
-            logCleanHistory({ scanId: scanId as number, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed });
+            recordCleanup(scanId, result);
             return result;
         } catch (e) {
             return { error: String(e) };
@@ -140,7 +157,7 @@ export function registerIpcHandlers() {
             const result = await duplicateFinder.clean(scan.filter(item => ids.has(item.id)), {
                 scan, allowAll: allowAll === true
             });
-            logCleanHistory({ scanId, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed });
+            recordCleanup(scanId, result);
             return result;
         } catch (e) { return { error: String(e) }; }
     });
@@ -150,15 +167,22 @@ export function registerIpcHandlers() {
         try { return await duplicateFinder.rollback(id); } catch (e) { return { error: String(e) }; }
     });
     ipcMain.handle(IPC_CHANNELS.REGISTRY_SCAN, async () => { try { const result = await registryCleaner.scan(); const scanId = logScanResult({ module: registryCleaner.moduleName, itemsFound: result.items.length, bytesFreed: result.totalBytes }); registerScan(registryCleaner.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
-    handleMaintenance(IPC_CHANNELS.REGISTRY_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await registryCleaner.clean(validateCleanup(registryCleaner.moduleName, items, scanId)); logCleanHistory({ scanId: scanId as number, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed }); return result; } catch (e) { return { error: String(e) }; } });
+    handleMaintenance(IPC_CHANNELS.REGISTRY_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await registryCleaner.clean(validateCleanup(registryCleaner.moduleName, items, scanId)); recordCleanup(scanId, result); return result; } catch (e) { return { error: String(e) }; } });
     handleMaintenance(IPC_CHANNELS.REGISTRY_ROLLBACK, async () => { try { return await registryCleaner.rollback(); } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.STARTUP_SCAN, async () => { try { const result = await startupManager.scan(); const scanId = logScanResult({ module: startupManager.moduleName, itemsFound: result.items.length, bytesFreed: result.totalBytes }); registerScan(startupManager.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
-    handleMaintenance(IPC_CHANNELS.STARTUP_TOGGLE, async (_, items: unknown, scanId: unknown) => { try { return await startupManager.clean(validateCleanup(startupManager.moduleName, items, scanId)); } catch (e) { return { error: String(e) }; } });
+    handleMaintenance(IPC_CHANNELS.STARTUP_TOGGLE, async (_, items: unknown, scanId: unknown) => {
+        try {
+            assertScanId(scanId);
+            const result = await startupManager.clean(validateCleanup(startupManager.moduleName, items, scanId));
+            if (result.itemsRemoved) scanRegistry.delete(scanId);
+            return result;
+        } catch (e) { return { error: String(e) }; }
+    });
     handleMaintenance(IPC_CHANNELS.STARTUP_ROLLBACK, async () => { try { await startupManager.rollback(); return { success: true }; } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.RAM_INFO, async () => { try { return await ramOptimizer.scan(); } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.RAM_OPTIMIZE, async () => { try { return await ramOptimizer.clean(); } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.PRIVACY_SCAN, async () => { try { const result = await privacyCleaner.scan(); const scanId = logScanResult({ module: privacyCleaner.moduleName, itemsFound: result.items.length, bytesFreed: result.totalBytes }); registerScan(privacyCleaner.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
-    handleMaintenance(IPC_CHANNELS.PRIVACY_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await privacyCleaner.clean(validateCleanup(privacyCleaner.moduleName, items, scanId)); logCleanHistory({ scanId: scanId as number, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed }); return result; } catch (e) { return { error: String(e) }; } });
+    handleMaintenance(IPC_CHANNELS.PRIVACY_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await privacyCleaner.clean(validateCleanup(privacyCleaner.moduleName, items, scanId)); recordCleanup(scanId, result); return result; } catch (e) { return { error: String(e) }; } });
     const watch = new DriveWatch(() => driveHealth.scan(), (name, status) => {
         const notification = new Notification({
             title: status === 'Failing' ? 'Drive failure warning' : 'Drive health warning',

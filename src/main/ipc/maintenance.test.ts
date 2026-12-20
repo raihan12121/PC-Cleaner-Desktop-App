@@ -89,6 +89,30 @@ describe('Maintenance serialization', () => {
         }
     });
 
+    it('expires idle scans at exactly 30 minutes and rejects replay of completed items', async () => {
+        const clock = vi.spyOn(Date, 'now').mockReturnValue(0);
+        const items = ['a', 'b', 'c'].map(id => ({ id, name: id, path: id, size: 1, selected: true, category: 'Temp' }));
+        const scan = vi.spyOn(DiskCleaner.prototype, 'scan').mockResolvedValue({ items, totalBytes: 3 });
+        const clean = vi.spyOn(DiskCleaner.prototype, 'clean').mockImplementation(async selection => ({
+            success: true, itemsRemoved: 1, removedItemIds: [selection[0].id], bytesFreed: 1,
+            shredFailures: 0, shreddedCount: 0, recycleBinSkipped: false
+        }));
+        try {
+            await invoke(channels.DISK_SCAN);
+            clock.mockReturnValue(1_799_999);
+            await invoke(channels.DISK_CLEAN, items, 7);
+            await expect(invoke(channels.DISK_CLEAN, [items[0]], 7)).resolves.toHaveProperty('error');
+            await expect(invoke(channels.DISK_CLEAN, [items[1]], 7)).resolves.toMatchObject({ success: true });
+            clock.mockReturnValue(1_800_000);
+            await expect(invoke(channels.DISK_CLEAN, [items[2]], 7)).resolves.toMatchObject({ error: expect.stringContaining('expired') });
+            expect(clean).toHaveBeenCalledTimes(2);
+        } finally {
+            clock.mockRestore();
+            scan.mockRestore();
+            clean.mockRestore();
+        }
+    });
+
     it('releases the next operation even when the previous one rejects', async () => {
         const first = runMaintenance(async () => { throw new Error('failed'); });
         const next = runMaintenance(() => 'ready');
