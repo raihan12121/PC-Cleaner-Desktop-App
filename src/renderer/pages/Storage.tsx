@@ -75,6 +75,15 @@ const Storage: React.FC = () => {
     const { invoke: revealItem } = useIpc(IPC_CHANNELS.STORAGE_ITEM_REVEAL);
     const { invoke: deleteFile, loading: deleting } = useIpc(IPC_CHANNELS.STORAGE_ITEM_DELETE);
 
+    const showInExplorer = async (target: string, reveal = false) => {
+        try {
+            const result = await (reveal ? revealItem(target) : openDrive(target));
+            if (!result?.success) throw new Error('The file or folder is no longer available.');
+        } catch (error) {
+            alert('Could not open Explorer. ' + (error instanceof Error ? error.message : String(error)));
+        }
+    };
+
     // Drives state
     const [drives, setDrives] = useState<DriveInfo[]>([]);
     
@@ -307,7 +316,7 @@ const Storage: React.FC = () => {
                                     {/* Action buttons */}
                                     <div className="mt-6 pt-4 border-t border-[var(--apple-glass-border)] flex items-center justify-between gap-3">
                                         <button
-                                            onClick={() => openDrive(d.mount || `${d.letter}\\`)}
+                                            onClick={() => showInExplorer(d.mount || `${d.letter}\\`)}
                                             className="px-3 py-1.5 rounded-xl text-[12px] font-semibold bg-black/[0.04] dark:bg-white/[0.06] hover:bg-black/[0.08] dark:hover:bg-white/[0.1] text-[var(--apple-text-primary)] transition-colors cursor-pointer"
                                         >
                                             Open in Explorer
@@ -509,7 +518,7 @@ const Storage: React.FC = () => {
                                                     </td>
                                                     <td className="px-3 py-2.5 text-right space-x-2">
                                                         <button
-                                                            onClick={() => revealItem(file.path)}
+                                                            onClick={() => showInExplorer(file.path, true)}
                                                             className="text-[11px] text-[#0A84FF] hover:underline font-semibold cursor-pointer"
                                                         >
                                                             Reveal
@@ -608,7 +617,7 @@ const Storage: React.FC = () => {
                                             <td className="px-3 py-3 text-right">
                                                 {app.location ? (
                                                     <button
-                                                        onClick={() => revealItem(app.location)}
+                                                        onClick={() => showInExplorer(app.location, true)}
                                                         className="text-[11px] text-[#0A84FF] hover:underline font-semibold cursor-pointer"
                                                     >
                                                         Show Folder

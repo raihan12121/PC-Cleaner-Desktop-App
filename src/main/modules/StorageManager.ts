@@ -406,8 +406,9 @@ $appsList | ConvertTo-Json -Compress
     /**
      * Open drive or folder in Windows File Explorer
      */
-    async openPath(targetPath: string): Promise<string> {
-        return shell.openPath(targetPath);
+    async openPath(targetPath: string): Promise<void> {
+        const message = await shell.openPath(targetPath);
+        if (message) throw new Error(message);
     }
 
     /**

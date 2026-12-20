@@ -1,3 +1,4 @@
+import { shell } from 'electron';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { describeVolume, StorageManager } from './StorageManager';
 import fs from 'fs';
@@ -39,6 +40,12 @@ describe('StorageManager Module', () => {
                 .toMatchObject({ physicalDiskName: 'Unknown disk', physicalDiskType: 'Unknown',
                     driveType: 'Unknown', healthStatus: 'Unavailable' });
         }
+    });
+
+    it('propagates Explorer error strings and accepts an empty success response', async () => {
+        vi.mocked(shell.openPath).mockResolvedValueOnce('Access denied').mockResolvedValueOnce('');
+        await expect(storageManager.openPath(os.tmpdir())).rejects.toThrow('Access denied');
+        await expect(storageManager.openPath(os.tmpdir())).resolves.toBeUndefined();
     });
 
     it('retrieves drive storage overview with formatted fields', async () => {
