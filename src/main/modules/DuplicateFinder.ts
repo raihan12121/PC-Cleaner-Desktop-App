@@ -3,7 +3,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { app } from 'electron';
-import { assertSafeFile } from '../validation';
+import { assertSafeFile, isPathWithin } from '../validation';
 import { logRestorePoint } from '../database/queries';
 
 export interface DuplicateCleanResult extends CleanResult {
@@ -11,7 +11,24 @@ export interface DuplicateCleanResult extends CleanResult {
     sourceBytesRemoved: number;
 }
 
-export class DuplicateFinder extends BaseModule {
+export interface DuplicateSession {
+    id: string;
+    timestamp: number;
+    count: number;
+    legacy: boolean;
+}
+
+export interface DuplicateRestoreResult {
+    restored: string[];
+    failures: string[];
+    warnings: string[];
+}
+
+export class DuplicateFinder extends BaseModule<DuplicateRestoreResult> {
+    private get recoveryDir(): string {
+        return path.join(app.getPath('userData'), 'restore', 'duplicates');
+    }
+
     readonly moduleName = 'DuplicateFinder';
 
     private async getFileHash(filePath: string, algorithm: 'md5' | 'sha256' = 'md5'): Promise<string> {
@@ -32,7 +49,7 @@ export class DuplicateFinder extends BaseModule {
         const files: string[] = [];
         if (currentDepth > maxDepth) return files;
         try {
-            if (!fs.existsSync(dir)) return files;
+            if (!fs.existsSync(dir) || isPathWithin(dir, this.recoveryDir)) return files;
             const entries = await fs.promises.readdir(dir, { withFileTypes: true });
             for (const entry of entries) {
                 // Skip symlinks and directory junctions to prevent traversing outside target roots or infinite recursion
@@ -177,7 +194,9 @@ export class DuplicateFinder extends BaseModule {
         let skippedCount = 0;
         const removedItemIds: string[] = [];
 
-        const restoreDir = path.join(app.getPath('userData'), 'restore', 'duplicates');
+        const restoreDir = this.recoveryDir;
+        const sessionId = `session_${Date.now()}_${crypto.randomUUID()}`;
+        let sequence = 0;
         if (!fs.existsSync(restoreDir)) {
             await fs.promises.mkdir(restoreDir, { recursive: true });
         }
@@ -193,9 +212,8 @@ export class DuplicateFinder extends BaseModule {
                         continue;
                     }
 
-                    const fileId = `${Date.now()}_${crypto.randomUUID()}`;
-                    const backupPath = path.join(restoreDir, `${fileId}_${item.name}`);
-                    const metaPath = path.join(restoreDir, `${fileId}_${item.name}.meta.json`);
+                    const backupPath = path.join(restoreDir, `${sessionId}_${sequence++}.bin`);
+                    const metaPath = backupPath + '.meta.json';
 
                     await fs.promises.copyFile(item.path, backupPath, fs.constants.COPYFILE_EXCL);
                     if (await this.getFileHash(backupPath, 'sha256') !== item.metadata.digest) {
@@ -206,6 +224,7 @@ export class DuplicateFinder extends BaseModule {
                     backupBytes += item.size;
                     await fs.promises.writeFile(metaPath, JSON.stringify({
                         originalPath: item.path,
+                        digest: item.metadata.digest,
                         name: item.name,
                         size: item.size,
                         timestamp: Date.now()
@@ -244,51 +263,87 @@ export class DuplicateFinder extends BaseModule {
         };
     }
 
-    async rollback(): Promise<void> {
-        const restoreDir = path.join(app.getPath('userData'), 'restore', 'duplicates');
-        if (!fs.existsSync(restoreDir)) {
-            throw new Error('No duplicate backups found to restore.');
+    private async recoveryGroups(): Promise<Map<string, string[]>> {
+        const dir = this.recoveryDir;
+        const groups = new Map<string, string[]>();
+        if (!fs.existsSync(dir)) return groups;
+        const entries = await fs.promises.readdir(dir, { withFileTypes: true });
+        for (const entry of entries) {
+            if (!entry.isFile() || !entry.name.endsWith('.meta.json')) continue;
+            // Older backups have no batch identifier. Keep each independently selectable.
+            const match = /^(session_\d+_[a-f0-9-]+)_\d+\.bin\.meta\.json$/.exec(entry.name);
+            const id = match?.[1] ?? entry.name;
+            const files = groups.get(id) ?? [];
+            files.push(entry.name);
+            groups.set(id, files);
         }
+        return groups;
+    }
 
-        const entries = await fs.promises.readdir(restoreDir);
-        const metaFiles = entries.filter(f => f.endsWith('.meta.json'));
+    async listSessions(): Promise<DuplicateSession[]> {
+        const groups = await this.recoveryGroups();
+        return Array.from(groups, ([id, files]) => ({
+            id, count: files.length,
+            timestamp: Number(/^(?:session_)?(\d+)_/.exec(id)?.[1]) || 0,
+            legacy: id.endsWith('.meta.json')
+        })).sort((a, b) => b.timestamp - a.timestamp);
+    }
 
-        if (metaFiles.length === 0) {
-            throw new Error('No duplicate restore points found.');
-        }
-
-        for (const metaFile of metaFiles) {
+    private async copyWithoutReplacing(source: string, original: string): Promise<string> {
+        const { dir, name, ext } = path.parse(original);
+        await fs.promises.mkdir(dir, { recursive: true });
+        for (let i = 0; i <= 1000; i++) {
+            const suffix = i > 1 ? ' ' + i : '';
+            const dest = i === 0 ? original : path.join(dir, `${name} (Restored Duplicate${suffix})${ext}`);
             try {
-                const metaPath = path.join(restoreDir, metaFile);
-                const meta = JSON.parse(await fs.promises.readFile(metaPath, 'utf8'));
-                const backupFile = metaPath.replace(/\.meta\.json$/, '');
-
-                if (fs.existsSync(backupFile) && meta.originalPath) {
-                    const parentDir = path.dirname(meta.originalPath);
-                    if (!fs.existsSync(parentDir)) {
-                        await fs.promises.mkdir(parentDir, { recursive: true });
-                    }
-
-                    // Restore to original location if not currently existing
-                    if (!fs.existsSync(meta.originalPath)) {
-                        await fs.promises.copyFile(backupFile, meta.originalPath);
-                        await fs.promises.unlink(backupFile).catch(() => { /* ignore */ });
-                        await fs.promises.unlink(metaPath).catch(() => { /* ignore */ });
-                    } else {
-                        // Original file still exists; restore with a collision-free name so backup is never lost
-                        const ext = path.extname(meta.originalPath);
-                        const base = path.basename(meta.originalPath, ext);
-                        const restoredPath = path.join(parentDir, `${base} (Restored Duplicate)${ext}`);
-                        if (!fs.existsSync(restoredPath)) {
-                            await fs.promises.copyFile(backupFile, restoredPath);
-                            await fs.promises.unlink(backupFile).catch(() => { /* ignore */ });
-                            await fs.promises.unlink(metaPath).catch(() => { /* ignore */ });
-                        }
-                    }
-                }
+                await fs.promises.copyFile(source, dest, fs.constants.COPYFILE_EXCL);
+                return dest;
             } catch (err) {
-                console.warn(`Failed to restore duplicate backup ${metaFile}:`, err);
+                if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err;
             }
         }
+        throw new Error('Could not find an unused restore filename.');
+    }
+
+    async rollback(sessionId?: string): Promise<DuplicateRestoreResult> {
+        const id = sessionId ?? (await this.listSessions())[0]?.id;
+        const files = id && (await this.recoveryGroups()).get(id);
+        if (!files?.length) throw new Error('No backups found for this session.');
+        const restored: string[] = [];
+        const failures: string[] = [];
+        const warnings: string[] = [];
+        for (const file of files) {
+            let label = file;
+            try {
+                const metaPath = path.join(this.recoveryDir, file);
+                const backup = metaPath.slice(0, -'.meta.json'.length);
+                const meta = JSON.parse(await fs.promises.readFile(metaPath, 'utf8'));
+                if (typeof meta?.originalPath !== 'string' || !path.isAbsolute(meta.originalPath) ||
+                    path.basename(meta.originalPath) !== meta.name || isPathWithin(meta.originalPath, this.recoveryDir)) {
+                    throw new Error('Invalid recovery metadata.');
+                }
+                label = meta.originalPath;
+                await assertSafeFile(backup, this.recoveryDir);
+                const stat = await fs.promises.stat(backup);
+                const digest = await this.getFileHash(backup, 'sha256');
+                if (stat.size !== meta.size || (!id.endsWith('.meta.json') && digest !== meta.digest)) {
+                    throw new Error('Backup verification failed.');
+                }
+                const dest = await this.copyWithoutReplacing(backup, meta.originalPath);
+                if (await this.getFileHash(dest, 'sha256') !== digest) {
+                    throw new Error('Copy verification failed at ' + dest);
+                }
+                restored.push(dest);
+                try {
+                    await fs.promises.unlink(backup);
+                    await fs.promises.unlink(metaPath);
+                } catch (err) {
+                    warnings.push(`${dest} restored, but recovery cleanup failed. ${String(err)}`);
+                }
+            } catch (err) {
+                failures.push(label + ' - ' + String(err));
+            }
+        }
+        return { restored, failures, warnings };
     }
 }

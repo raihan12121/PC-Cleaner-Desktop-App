@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useIpc } from '../hooks/useIpc';
-import type { DuplicateCleanResult } from '../../main/modules/DuplicateFinder';
+import type { DuplicateCleanResult, DuplicateSession, DuplicateRestoreResult } from '../../main/modules/DuplicateFinder';
 import { ScanResult } from '../../main/modules/BaseModule';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
 
@@ -22,6 +22,7 @@ const DuplicateFinder: React.FC = () => {
     const [restoring, setRestoring] = useState(false);
     const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
     const [cleanSummary, setCleanSummary] = useState<DuplicateCleanResult | null>(null);
+    const [sessions, setSessions] = useState<DuplicateSession[]>([]);
     const [restoreStatus, setRestoreStatus] = useState<string | null>(null);
 
     const handleSelectFolder = async () => {
@@ -94,21 +95,38 @@ const DuplicateFinder: React.FC = () => {
         }
     };
 
-    const handleRestore = async () => {
-        if (confirm('Restore recently removed duplicate files from backup?')) {
-            setRestoring(true);
-            setRestoreStatus(null);
-            try {
-                const res = await window.api.invoke(IPC_CHANNELS.DUPLICATE_ROLLBACK);
-                if (res && res.error) {
-                    throw new Error(res.error);
-                }
-                setRestoreStatus('Files restored successfully to their original locations.');
-            } catch (e: any) {
-                setRestoreStatus('Restore failed: ' + (e?.message || e));
-            } finally {
-                setRestoring(false);
-            }
+    const showSessions = async () => {
+        setRestoring(true);
+        setRestoreStatus(null);
+        try {
+            const list: DuplicateSession[] = await window.api.invoke(IPC_CHANNELS.DUPLICATE_SESSIONS);
+            setSessions(list);
+            if (!list.length) setRestoreStatus('No duplicate recovery copies available.');
+        } catch (err) {
+            setRestoreStatus('Loading recovery sessions failed. ' + String(err));
+        } finally {
+            setRestoring(false);
+        }
+    };
+
+    const handleRestore = async (session: DuplicateSession) => {
+        if (!confirm(`Restore ${session.count} files from this session? Existing files will be kept and conflicting copies renamed.`)) return;
+        setRestoring(true);
+        setSessions([]);
+        try {
+            const result: DuplicateRestoreResult & { error?: string } =
+                await window.api.invoke(IPC_CHANNELS.DUPLICATE_ROLLBACK, session.id);
+            if (result.error) throw new Error(result.error);
+            setCleanSummary(null);
+            setScanData(null);
+            setRestoreStatus([
+                `Restored ${result.restored.length} files. ${result.failures.length ? result.failures.length + ' failed.' : ''}`,
+                ...result.failures, ...result.warnings, ...result.restored
+            ].join('\n'));
+        } catch (err) {
+            setRestoreStatus('Restore failed. ' + String(err));
+        } finally {
+            setRestoring(false);
         }
     };
 
@@ -148,7 +166,7 @@ const DuplicateFinder: React.FC = () => {
                 <div className="flex items-center space-x-3">
                     <button
                         onClick={handleSelectFolder}
-                        disabled={scanning || cleaning}
+                        disabled={scanning || cleaning || restoring}
                         className="apple-btn-secondary px-3.5 py-2 rounded-xl text-[12px] font-semibold flex items-center space-x-1.5 disabled:opacity-50"
                     >
                         <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -157,7 +175,7 @@ const DuplicateFinder: React.FC = () => {
                         <span>{selectedFolder ? 'Change Folder' : 'Choose Folder'}</span>
                     </button>
                     <button
-                        onClick={handleRestore}
+                        onClick={showSessions}
                         disabled={scanning || cleaning || restoring}
                         className="apple-btn-secondary px-3.5 py-2 rounded-xl text-[12px] font-semibold disabled:opacity-50"
                     >
@@ -165,7 +183,7 @@ const DuplicateFinder: React.FC = () => {
                     </button>
                     <button
                         onClick={handleScan}
-                        disabled={scanning || cleaning}
+                        disabled={scanning || cleaning || restoring}
                         className="apple-btn-secondary px-4 py-2 rounded-xl text-[13px] font-semibold flex items-center space-x-2 disabled:opacity-50"
                     >
                         {scanning ? (
@@ -179,7 +197,7 @@ const DuplicateFinder: React.FC = () => {
                     </button>
                     <button
                         onClick={handleClean}
-                        disabled={!scanData || selectedCount === 0 || cleaning}
+                        disabled={!scanData || selectedCount === 0 || cleaning || restoring}
                         className="apple-btn-primary px-5 py-2 rounded-xl text-[13px] font-semibold flex items-center space-x-2 disabled:opacity-50 shadow-md shadow-blue-500/20"
                     >
                         <span>{cleaning ? 'Removing...' : `Delete Selected (${selectedCount})`}</span>
@@ -187,13 +205,26 @@ const DuplicateFinder: React.FC = () => {
                 </div>
             </div>
 
+            {sessions.length > 0 && (
+                <div className="mb-4 apple-glass rounded-xl p-4 max-h-48 overflow-auto shrink-0">
+                    <button className="float-right" onClick={() => setSessions([])}>Close</button>
+                    <h3 className="font-semibold mb-2">Choose a cleanup to restore</h3>
+                    {sessions.map(session => (
+                        <button key={session.id} className="block text-left text-sm py-1 hover:underline break-all"
+                            disabled={restoring || scanning || cleaning} onClick={() => handleRestore(session)}>
+                            {session.timestamp ? new Date(session.timestamp).toLocaleString() : 'Earlier backup'}
+                            {' · '}{session.count} files · {session.legacy ? session.id.slice(0, -10) : session.id.slice(-8)}
+                        </button>
+                    ))}
+                </div>
+            )}
             {restoreStatus && (
                 <div className={`mb-4 p-3.5 rounded-xl text-[13px] flex items-center space-x-2 border ${
                     restoreStatus.includes('failed')
                         ? 'bg-[#FF453A]/10 border-[#FF453A]/25 text-[#FF453A]'
                         : 'bg-[#30D158]/10 border-[#30D158]/25 text-[#30D158]'
                 }`}>
-                    <span>{restoreStatus}</span>
+                    <span className="whitespace-pre-wrap break-all max-h-40 overflow-auto">{restoreStatus}</span>
                 </div>
             )}
 

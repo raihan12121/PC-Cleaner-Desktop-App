@@ -22,6 +22,7 @@ export const IPC_CHANNELS = {
     // Duplicate Finder Module
     DUPLICATE_SCAN: 'duplicate:scan',
     DUPLICATE_CLEAN: 'duplicate:clean',
+    DUPLICATE_SESSIONS: 'duplicate:sessions',
     DUPLICATE_ROLLBACK: 'duplicate:rollback',
 
     // Registry Cleaner Module (Win)

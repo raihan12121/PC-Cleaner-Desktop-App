@@ -138,7 +138,11 @@ export function registerIpcHandlers() {
             return result;
         } catch (e) { return { error: String(e) }; }
     });
-    ipcMain.handle(IPC_CHANNELS.DUPLICATE_ROLLBACK, async () => { try { await duplicateFinder.rollback(); return { success: true }; } catch (e) { return { error: String(e) }; } });
+    ipcMain.handle(IPC_CHANNELS.DUPLICATE_SESSIONS, () => duplicateFinder.listSessions());
+    ipcMain.handle(IPC_CHANNELS.DUPLICATE_ROLLBACK, async (_, id: unknown) => {
+        if (typeof id !== 'string' || !id) return { error: 'Select a recovery session.' };
+        try { return await duplicateFinder.rollback(id); } catch (e) { return { error: String(e) }; }
+    });
     ipcMain.handle(IPC_CHANNELS.REGISTRY_SCAN, async () => { try { const result = await registryCleaner.scan(); const scanId = logScanResult({ module: registryCleaner.moduleName, itemsFound: result.items.length, bytesFreed: result.totalBytes }); registerScan(registryCleaner.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.REGISTRY_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await registryCleaner.clean(validateCleanup(registryCleaner.moduleName, items, scanId)); logCleanHistory({ scanId: scanId as number, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed }); return result; } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.REGISTRY_ROLLBACK, async () => { try { return await registryCleaner.rollback(); } catch (e) { return { error: String(e) }; } });

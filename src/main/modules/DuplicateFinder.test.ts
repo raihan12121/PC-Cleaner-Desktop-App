@@ -134,6 +134,63 @@ describe('DuplicateFinder Module', () => {
         expect(fs.readFileSync(testFile, 'utf8')).toBe('newly created conflicting file');
     });
 
+    it('restores only the requested session and keeps both conflicting names', async () => {
+        const finder = new DuplicateFinder();
+        const first = path.join(tempTargetDir, 'first.txt');
+        const second = path.join(tempTargetDir, 'second.txt');
+        const ids: string[] = [];
+        for (const file of [first, second]) {
+            fs.writeFileSync(file, 'data');
+            const { items } = await scanPair(finder, file);
+            await finder.clean(items.filter(i => i.path === file), { scan: items });
+            const session = (await finder.listSessions()).find(s => !ids.includes(s.id));
+            if (!session) throw new Error('Missing session');
+            ids.push(session.id);
+        }
+        fs.writeFileSync(first, 'new');
+        const other = path.join(tempTargetDir, 'first (Restored Duplicate).txt');
+        fs.writeFileSync(other, 'other');
+        const result = await finder.rollback(ids[0]);
+        expect(result.restored).toEqual([path.join(tempTargetDir, 'first (Restored Duplicate 2).txt')]);
+        expect(fs.readFileSync(first, 'utf8')).toBe('new');
+        expect(fs.readFileSync(other, 'utf8')).toBe('other');
+        expect(fs.existsSync(second)).toBe(false);
+        expect((await finder.listSessions()).map(s => s.id)).toEqual([ids[1]]);
+        await expect(finder.rollback(ids[0])).rejects.toThrow('No backups');
+    });
+
+    it('retains corrupted copies for retry and reports partial recovery', async () => {
+        const finder = new DuplicateFinder();
+        const file = path.join(tempTargetDir, 'sample.txt');
+        fs.writeFileSync(file, 'data');
+        const { items } = await scanPair(finder, file);
+        await finder.clean(items, { scan: items, allowAll: true });
+        const dir = path.join(tempUserData, 'restore', 'duplicates');
+        const backup = path.join(dir, fs.readdirSync(dir).find(f => f.endsWith('_0.bin')) ?? '');
+        fs.writeFileSync(backup, 'oops');
+        const result = await finder.rollback();
+        expect(result.restored).toHaveLength(1);
+        expect(result.failures[0]).toContain('verification failed');
+        expect(fs.existsSync(backup)).toBe(true);
+        expect((await finder.listSessions())[0].count).toBe(1);
+    });
+
+    it('supports legacy recovery copies without batching unrelated backups', async () => {
+        const finder = new DuplicateFinder();
+        const dir = path.join(tempUserData, 'restore', 'duplicates');
+        fs.mkdirSync(dir, { recursive: true });
+        for (const name of ['one', 'two']) {
+            fs.writeFileSync(path.join(dir, name), 'data');
+            fs.writeFileSync(path.join(dir, name + '.meta.json'), JSON.stringify({
+                name, originalPath: path.join(tempTargetDir, name), size: 4
+            }));
+        }
+        expect(await finder.listSessions()).toHaveLength(2);
+        await finder.rollback('one.meta.json');
+        expect(fs.readFileSync(path.join(tempTargetDir, 'one'), 'utf8')).toBe('data');
+        expect(fs.existsSync(path.join(tempTargetDir, 'two'))).toBe(false);
+    });
+
     it('scans and accurately groups identical files while selecting redundant copies', async () => {
         const file1 = path.join(tempTargetDir, 'copy1.txt');
         const file2 = path.join(tempTargetDir, 'copy2.txt');
