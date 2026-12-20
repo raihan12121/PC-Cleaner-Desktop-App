@@ -3,10 +3,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 
-const tempLocalApp = path.join(os.tmpdir(), `pc-cleaner-privacy-local-${Date.now()}`);
-const tempRoaming = path.join(os.tmpdir(), `pc-cleaner-privacy-roam-${Date.now()}`);
-
-vi.stubEnv('LOCALAPPDATA', tempLocalApp);
+let tempLocalApp: string;
+let tempRoaming: string;
 
 vi.mock('os', async () => {
     const actual = await vi.importActual<typeof os>('os');
@@ -26,13 +24,23 @@ import { PrivacyCleaner } from './PrivacyCleaner';
 
 describe('PrivacyCleaner Module', () => {
     beforeEach(() => {
-        fs.mkdirSync(tempLocalApp, { recursive: true });
-        fs.mkdirSync(tempRoaming, { recursive: true });
+        // Windows TEMP can use an 8.3 alias. The cleaner requires canonical profile paths.
+        const root = fs.realpathSync.native(os.tmpdir());
+        tempLocalApp = fs.mkdtempSync(path.join(root, 'pc-cleaner-privacy-local-'));
+        tempRoaming = fs.mkdtempSync(path.join(root, 'pc-cleaner-privacy-roam-'));
+        vi.stubEnv('LOCALAPPDATA', tempLocalApp);
     });
 
     afterEach(() => {
+        vi.unstubAllEnvs();
         fs.rmSync(tempLocalApp, { recursive: true, force: true });
         fs.rmSync(tempRoaming, { recursive: true, force: true });
+    });
+
+    it('uses canonical profile roots even when TEMP uses a short Windows path', async () => {
+        for (const root of [tempLocalApp, tempRoaming]) {
+            expect(await fs.promises.realpath(root)).toBe(root);
+        }
     });
 
     it('cleans contents of Recent folder without deleting the Recent root directory itself', async () => {
