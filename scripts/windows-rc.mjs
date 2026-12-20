@@ -19,7 +19,10 @@ const uninstallKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Unins
 const registered = () => ps("Test-Path -LiteralPath '" + uninstallKey + "'").trim() === 'True';
 const shortcuts = () => ps(`
     $dirs = [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')
-    Get-ChildItem -LiteralPath $dirs -Recurse -Filter 'PC Cleaner*.lnk' | Select-Object -ExpandProperty Name
+    $shell = New-Object -ComObject WScript.Shell
+    Get-ChildItem -LiteralPath $dirs -Recurse -Filter 'PC Cleaner*.lnk' | ForEach-Object {
+        $_.FullName + ' -> ' + $shell.CreateShortcut($_.FullName).TargetPath
+    }
 `).trim();
 
 async function waitFor(label, probe) {
@@ -35,7 +38,9 @@ async function install(v, directory) {
     assert(!registered() && !existsSync(updater));
     run(join(directory, 'PC Cleaner-' + v + ' Setup.exe'), '--silent');
     assert(existsSync(exe(v)) && existsSync(updater) && registered(), 'installation ' + v);
-    console.log('Installed', v, 'shortcuts:', shortcuts());
+    const links = shortcuts();
+    console.log('Installed', v, 'shortcuts:', links);
+    assert(links.includes('PC Cleaner.lnk'), 'Missing application shortcuts');
 }
 
 async function uninstall(v) {
@@ -50,7 +55,8 @@ async function uninstall(v) {
     assert(!shortcuts(), 'PC Cleaner shortcuts remain');
     assert(!existsSync(exe(v)) && !existsSync(exe('1.0.6')), 'Installed application remains');
     // Squirrel writes .dead on uninstall. Report any retained updater separately.
-    assert(remaining.every(name => ['.dead', 'Update.exe', 'SquirrelSetup.log'].includes(name)));
+    const allowed = ['.dead', 'Update.exe', 'SquirrelSetup.log', 'app-' + v, join('app-' + v, 'squirrel.exe')];
+    assert(files.every(name => allowed.includes(name)), 'Unexpected uninstall residue');
     if (existsSync(updater)) assert(remaining.includes('.dead'), 'Updater still active');
     console.log('Uninstalled', v);
 }

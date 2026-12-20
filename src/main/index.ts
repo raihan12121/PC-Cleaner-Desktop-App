@@ -2,6 +2,7 @@ import { app, BrowserWindow, nativeImage } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import started from 'electron-squirrel-startup';
+import { removeInstalledShortcuts } from './shortcuts';
 import { initDatabase } from './database/db';
 import { registerIpcHandlers } from './ipc/handlers';
 
@@ -90,7 +91,11 @@ const createWindow = (): void => {
 
 // The Squirrel helper quits after Update.exe finishes managing shortcuts.
 // Starting the UI or quitting early here can interrupt that command.
-if (!started) {
+if (started && process.argv[1] === '--squirrel-uninstall') {
+  app.once('will-quit', () => {
+    removeInstalledShortcuts(process.execPath, app.getPath('desktop'), app.getPath('appData'));
+  });
+} else if (!started) {
   if (process.platform === 'win32') {
     app.setAppUserModelId('com.squirrel.pc_cleaner.PCCleaner');
   }
