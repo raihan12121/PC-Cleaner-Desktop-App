@@ -72,7 +72,7 @@ export class PrivacyCleaner extends BaseModule {
     }
 
     async clean(items: ScanItem[]): Promise<CleanResult> {
-        let itemsRemoved = 0;
+        const removedItemIds: string[] = [];
         let bytesFreed = 0;
         let skippedCount = 0;
         const allowed = new Map((await this.targets()).map(target => [pathKey(target.path), target]));
@@ -97,7 +97,7 @@ export class PrivacyCleaner extends BaseModule {
                     continue;
                 }
                 await fs.promises.unlink(target.path);
-                itemsRemoved++;
+                removedItemIds.push(item.id);
                 bytesFreed += stat.size;
             } catch (e) {
                 console.warn(`Could not clean privacy path ${item.path} (app may be open):`, e);
@@ -106,11 +106,12 @@ export class PrivacyCleaner extends BaseModule {
         }
 
         return {
-            itemsRemoved,
+            removedItemIds,
+            itemsRemoved: removedItemIds.length,
             bytesFreed,
             skippedCount,
-            success: items.length === 0 || itemsRemoved > 0,
-            error: skippedCount > 0 ? `${skippedCount} privacy item(s) could not be cleaned (close open browsers and try again).` : undefined
+            success: items.length === 0 || removedItemIds.length > 0,
+            error: !removedItemIds.length && skippedCount > 0 ? `${skippedCount} privacy item(s) could not be cleaned (close open browsers and try again).` : undefined
         };
     }
 

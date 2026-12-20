@@ -106,6 +106,21 @@ describe('PrivacyCleaner Module', () => {
         expect(fs.existsSync(history + '-wal')).toBe(true);
     });
 
+    it('returns removed IDs without a fatal IPC error for mixed results', async () => {
+        const dir = path.join(tempRoaming, 'AppData', 'Roaming', 'Microsoft', 'Windows', 'Recent');
+        fs.mkdirSync(dir, { recursive: true });
+        const changed = path.join(dir, 'changed.lnk');
+        fs.writeFileSync(changed, 'before');
+        fs.writeFileSync(path.join(dir, 'ok.lnk'), 'ok');
+        const cleaner = new PrivacyCleaner();
+        const { items } = await cleaner.scan();
+        fs.writeFileSync(changed, 'changed since scan');
+        const result = await cleaner.clean(items);
+        expect(result).toMatchObject({ success: true, removedItemIds: ['recent_ok.lnk'], skippedCount: 1, bytesFreed: 2 });
+        expect(result.error).toBeUndefined();
+        expect((await cleaner.clean(items.filter(i => i.path === changed))).error).toBeTruthy();
+    });
+
     it('rejects unauthorized paths outside permitted privacy directories', async () => {
         const outsideDir = path.join(tempLocalApp, 'arbitrary_folder');
         fs.mkdirSync(outsideDir, { recursive: true });
