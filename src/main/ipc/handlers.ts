@@ -1,3 +1,4 @@
+import { runMaintenance } from '../maintenance';
 import { ipcMain, BrowserWindow, nativeTheme, dialog, app } from 'electron';
 import fs from 'fs';
 import path from 'path';
@@ -54,6 +55,10 @@ function validateCleanup(module: string, items: unknown, scanId: unknown): ScanI
     return verified;
 }
 
+function handleMaintenance(channel: string, handler: Parameters<typeof ipcMain.handle>[1]) {
+    ipcMain.handle(channel, (event, ...args) => runMaintenance(() => handler(event, ...args)));
+}
+
 export function registerIpcHandlers() {
     const scheduler = new Scheduler();
     const diskCleaner = new DiskCleaner(); const duplicateFinder = new DuplicateFinder();
@@ -61,7 +66,7 @@ export function registerIpcHandlers() {
     const ramOptimizer = new RamOptimizer(); const privacyCleaner = new PrivacyCleaner(); const driveHealth = new DriveHealth();
     const storageManager = new StorageManager(); const processManager = new ProcessManager(); const specsManager = new SystemSpecsManager();
 
-    ipcMain.handle(IPC_CHANNELS.DB_RESET, async event => {
+    handleMaintenance(IPC_CHANNELS.DB_RESET, async event => {
         if (!BrowserWindow.fromWebContents(event.sender)) return { error: 'Window not found' };
         resetDatabase(); scanRegistry.clear(); return { success: true };
     });
@@ -95,7 +100,7 @@ export function registerIpcHandlers() {
     ipcMain.handle(IPC_CHANNELS.DB_DELETE_SCHEDULE, async (_, module: unknown) => { if (typeof module !== 'string' || !['DiskCleaner', 'PrivacyCleaner'].includes(module)) return { error: 'Invalid schedule.' }; deleteSchedule(module); await scheduler.loadSchedules(); return { success: true }; });
 
     ipcMain.handle(IPC_CHANNELS.DISK_SCAN, async () => { try { const result = await diskCleaner.scan(); const scanId = logScanResult({ module: diskCleaner.moduleName, itemsFound: result.items.length, bytesFreed: result.totalBytes }); registerScan(diskCleaner.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
-    ipcMain.handle(IPC_CHANNELS.DISK_CLEAN, async (event, items: unknown, scanId: unknown, options?: unknown) => {
+    handleMaintenance(IPC_CHANNELS.DISK_CLEAN, async (event, items: unknown, scanId: unknown, options?: unknown) => {
         try {
             const cleanOptions = (options && typeof options === 'object') ? (options as { shred?: boolean }) : undefined;
             const validatedItems = validateCleanup(diskCleaner.moduleName, items, scanId);
@@ -124,7 +129,7 @@ export function registerIpcHandlers() {
         }
     });
     ipcMain.handle(IPC_CHANNELS.DUPLICATE_SCAN, async (_, options: unknown) => { try { if (options !== undefined && (!options || typeof options !== 'object' || typeof (options as { directory?: unknown }).directory !== 'string')) return { error: 'Invalid duplicate scan options.' }; if (options && typeof (options as { directory?: unknown }).directory === 'string') assertExistingDirectory((options as { directory: string }).directory); const result = await duplicateFinder.scan(options as { directory: string } | undefined); const scanId = logScanResult({ module: duplicateFinder.moduleName, itemsFound: result.items.length, bytesFreed: 0 }); registerScan(duplicateFinder.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
-    ipcMain.handle(IPC_CHANNELS.DUPLICATE_CLEAN, async (_, items: unknown, scanId: unknown, allowAll: unknown) => {
+    handleMaintenance(IPC_CHANNELS.DUPLICATE_CLEAN, async (_, items: unknown, scanId: unknown, allowAll: unknown) => {
         try {
             assertScanId(scanId);
             const selection = validateCleanup(duplicateFinder.moduleName, items, scanId);
@@ -138,21 +143,21 @@ export function registerIpcHandlers() {
             return result;
         } catch (e) { return { error: String(e) }; }
     });
-    ipcMain.handle(IPC_CHANNELS.DUPLICATE_SESSIONS, () => duplicateFinder.listSessions());
-    ipcMain.handle(IPC_CHANNELS.DUPLICATE_ROLLBACK, async (_, id: unknown) => {
+    handleMaintenance(IPC_CHANNELS.DUPLICATE_SESSIONS, () => duplicateFinder.listSessions());
+    handleMaintenance(IPC_CHANNELS.DUPLICATE_ROLLBACK, async (_, id: unknown) => {
         if (typeof id !== 'string' || !id) return { error: 'Select a recovery session.' };
         try { return await duplicateFinder.rollback(id); } catch (e) { return { error: String(e) }; }
     });
     ipcMain.handle(IPC_CHANNELS.REGISTRY_SCAN, async () => { try { const result = await registryCleaner.scan(); const scanId = logScanResult({ module: registryCleaner.moduleName, itemsFound: result.items.length, bytesFreed: result.totalBytes }); registerScan(registryCleaner.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
-    ipcMain.handle(IPC_CHANNELS.REGISTRY_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await registryCleaner.clean(validateCleanup(registryCleaner.moduleName, items, scanId)); logCleanHistory({ scanId: scanId as number, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed }); return result; } catch (e) { return { error: String(e) }; } });
-    ipcMain.handle(IPC_CHANNELS.REGISTRY_ROLLBACK, async () => { try { return await registryCleaner.rollback(); } catch (e) { return { error: String(e) }; } });
+    handleMaintenance(IPC_CHANNELS.REGISTRY_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await registryCleaner.clean(validateCleanup(registryCleaner.moduleName, items, scanId)); logCleanHistory({ scanId: scanId as number, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed }); return result; } catch (e) { return { error: String(e) }; } });
+    handleMaintenance(IPC_CHANNELS.REGISTRY_ROLLBACK, async () => { try { return await registryCleaner.rollback(); } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.STARTUP_SCAN, async () => { try { const result = await startupManager.scan(); const scanId = logScanResult({ module: startupManager.moduleName, itemsFound: result.items.length, bytesFreed: result.totalBytes }); registerScan(startupManager.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
-    ipcMain.handle(IPC_CHANNELS.STARTUP_TOGGLE, async (_, items: unknown, scanId: unknown) => { try { return await startupManager.clean(validateCleanup(startupManager.moduleName, items, scanId)); } catch (e) { return { error: String(e) }; } });
-    ipcMain.handle(IPC_CHANNELS.STARTUP_ROLLBACK, async () => { try { await startupManager.rollback(); return { success: true }; } catch (e) { return { error: String(e) }; } });
+    handleMaintenance(IPC_CHANNELS.STARTUP_TOGGLE, async (_, items: unknown, scanId: unknown) => { try { return await startupManager.clean(validateCleanup(startupManager.moduleName, items, scanId)); } catch (e) { return { error: String(e) }; } });
+    handleMaintenance(IPC_CHANNELS.STARTUP_ROLLBACK, async () => { try { await startupManager.rollback(); return { success: true }; } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.RAM_INFO, async () => { try { return await ramOptimizer.scan(); } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.RAM_OPTIMIZE, async () => { try { return await ramOptimizer.clean(); } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.PRIVACY_SCAN, async () => { try { const result = await privacyCleaner.scan(); const scanId = logScanResult({ module: privacyCleaner.moduleName, itemsFound: result.items.length, bytesFreed: result.totalBytes }); registerScan(privacyCleaner.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
-    ipcMain.handle(IPC_CHANNELS.PRIVACY_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await privacyCleaner.clean(validateCleanup(privacyCleaner.moduleName, items, scanId)); logCleanHistory({ scanId: scanId as number, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed }); return result; } catch (e) { return { error: String(e) }; } });
+    handleMaintenance(IPC_CHANNELS.PRIVACY_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await privacyCleaner.clean(validateCleanup(privacyCleaner.moduleName, items, scanId)); logCleanHistory({ scanId: scanId as number, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed }); return result; } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.DRIVE_HEALTH, async () => { try { return await driveHealth.scan(); } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.THEME_SET, (_event, theme: 'dark' | 'light' | 'system') => {
         try {
@@ -226,7 +231,7 @@ export function registerIpcHandlers() {
         }
     });
 
-    ipcMain.handle(IPC_CHANNELS.STORAGE_ITEM_DELETE, async (_event, filePath: unknown) => {
+    handleMaintenance(IPC_CHANNELS.STORAGE_ITEM_DELETE, async (_event, filePath: unknown) => {
         try {
             if (typeof filePath !== 'string') return { error: 'Invalid file path' };
             return await storageManager.deleteFile(filePath);

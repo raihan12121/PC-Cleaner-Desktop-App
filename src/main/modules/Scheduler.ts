@@ -1,3 +1,4 @@
+import { runMaintenance } from '../maintenance';
 import { BaseModule, ScanResult, CleanResult } from './BaseModule';
 import { DiskCleaner } from './DiskCleaner';
 import { PrivacyCleaner } from './PrivacyCleaner';
@@ -28,9 +29,9 @@ export class Scheduler extends BaseModule {
 
         for (const schedule of schedules) {
             if (cron.validate(schedule.cron_expr)) {
-                const task = cron.schedule(schedule.cron_expr, () => {
-                    this.executeScheduledTask(schedule.module);
-                });
+                const task = cron.schedule(schedule.cron_expr, () =>
+                    runMaintenance(() => this.executeScheduledTask(schedule.module))
+                );
                 this.jobs.set(schedule.module, task);
             }
         }
