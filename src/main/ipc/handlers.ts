@@ -1,5 +1,6 @@
+import { DriveWatch } from '../modules/DriveWatch';
 import { runMaintenance } from '../maintenance';
-import { ipcMain, BrowserWindow, nativeTheme, dialog, app } from 'electron';
+import { ipcMain, Notification, BrowserWindow, nativeTheme, dialog, app } from 'electron';
 import fs from 'fs';
 import path from 'path';
 import si from 'systeminformation';
@@ -158,6 +159,20 @@ export function registerIpcHandlers() {
     ipcMain.handle(IPC_CHANNELS.RAM_OPTIMIZE, async () => { try { return await ramOptimizer.clean(); } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.PRIVACY_SCAN, async () => { try { const result = await privacyCleaner.scan(); const scanId = logScanResult({ module: privacyCleaner.moduleName, itemsFound: result.items.length, bytesFreed: result.totalBytes }); registerScan(privacyCleaner.moduleName, result.items, scanId); return { ...result, scanId }; } catch (e) { return { error: String(e) }; } });
     handleMaintenance(IPC_CHANNELS.PRIVACY_CLEAN, async (_, items: unknown, scanId: unknown) => { try { const result = await privacyCleaner.clean(validateCleanup(privacyCleaner.moduleName, items, scanId)); logCleanHistory({ scanId: scanId as number, itemsRemoved: result.itemsRemoved, bytesFreed: result.bytesFreed }); return result; } catch (e) { return { error: String(e) }; } });
+    const watch = new DriveWatch(() => driveHealth.scan(), (name, status) => {
+        const notification = new Notification({
+            title: status === 'Failing' ? 'Drive failure warning' : 'Drive health warning',
+            body: `${name} needs attention. Review drive health in PC Cleaner.`
+        });
+        notification.once('failed', (_, reason) => console.warn('Drive notification failed', reason));
+        notification.show();
+    });
+    ipcMain.handle(IPC_CHANNELS.DRIVE_WATCH, (_, enabled: unknown) => {
+        if (typeof enabled !== 'boolean') return { error: 'Invalid drive watch preference.' };
+        if (enabled && !Notification.isSupported()) return { error: 'Desktop notifications are unavailable.' };
+        watch.setEnabled(enabled);
+        return { success: true };
+    });
     ipcMain.handle(IPC_CHANNELS.DRIVE_HEALTH, async () => { try { return await driveHealth.scan(); } catch (e) { return { error: String(e) }; } });
     ipcMain.handle(IPC_CHANNELS.THEME_SET, (_event, theme: 'dark' | 'light' | 'system') => {
         try {
@@ -283,4 +298,5 @@ export function registerIpcHandlers() {
     });
 
     void scheduler.loadSchedules();
+    return () => watch.setEnabled(false);
 }

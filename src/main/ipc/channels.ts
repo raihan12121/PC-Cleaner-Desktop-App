@@ -49,6 +49,7 @@ export const IPC_CHANNELS = {
     WINDOW_CLOSE: 'window:close',
 
     // Drive Health & Storage
+    DRIVE_WATCH: 'drive:watch',
     DRIVE_HEALTH: 'drive:health',
     STORAGE_DRIVES_GET: 'storage:drives:get',
     STORAGE_DRIVE_OPEN: 'storage:drive:open',

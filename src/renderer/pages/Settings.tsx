@@ -1,3 +1,4 @@
+import { applyDriveWatch, readDriveWatch } from '../driveWatch';
 import React, { useState, useEffect } from 'react';
 import { useIpc } from '../hooks/useIpc';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
@@ -11,22 +12,33 @@ const Settings: React.FC = () => {
 
     const { theme, setTheme } = useTheme();
     const [scheduledScan, setScheduledScan] = useState(false);
-    const [smartAlerts, setSmartAlerts] = useState<boolean>(() => {
-        try {
-            const saved = localStorage.getItem('smart_alerts');
-            return saved !== null ? saved === 'true' : true;
-        } catch {
-            return true;
-        }
-    });
+    const [smartAlerts, setSmartAlerts] = useState(false);
+    const [watchPending, setWatchPending] = useState(true);
+    const [watchMessage, setWatchMessage] = useState('');
 
-    const toggleSmartAlerts = () => {
+    useEffect(() => {
+        const enabled = readDriveWatch();
+        applyDriveWatch(enabled).then(() => setSmartAlerts(enabled))
+            .catch(error => setWatchMessage(String(error)))
+            .finally(() => setWatchPending(false));
+    }, []);
+
+    const toggleSmartAlerts = async () => {
         const next = !smartAlerts;
-        setSmartAlerts(next);
+        setWatchPending(true);
+        setWatchMessage('');
         try {
-            localStorage.setItem('smart_alerts', String(next));
-        } catch {
-            // ignore localStorage quota/storage errors
+            await applyDriveWatch(next);
+            setSmartAlerts(next);
+            try {
+                localStorage.setItem('smart_alerts', String(next));
+            } catch {
+                setWatchMessage('Preference changed for this session only.');
+            }
+        } catch (error) {
+            setWatchMessage(String(error));
+        } finally {
+            setWatchPending(false);
         }
     };
 
@@ -102,10 +114,12 @@ const Settings: React.FC = () => {
                             <div className="mr-4">
                                 <div className="text-[13px] font-semibold text-white">S.M.A.R.T. Drive Health Watch</div>
                                 <div className="text-[11px] text-[#86868B] mt-0.5">
-                                    Display background notifications if storage device health drops below threshold
+                                    Check every five minutes while the app is running. Notify on new or worsening drive warnings.
+                                    {watchMessage && <div role="status">{watchMessage}</div>}
                                 </div>
                             </div>
-                            <div
+                            <button role="switch" aria-label="Drive health notifications" aria-checked={smartAlerts}
+                                disabled={watchPending}
                                 onClick={toggleSmartAlerts}
                                 className={`w-10 h-6 flex items-center rounded-full p-0.5 cursor-pointer transition-colors duration-200 shrink-0 ${
                                     smartAlerts ? 'bg-[#30D158]' : 'bg-white/20'
@@ -116,7 +130,7 @@ const Settings: React.FC = () => {
                                         smartAlerts ? 'translate-x-4' : 'translate-x-0'
                                     }`}
                                 />
-                            </div>
+                            </button>
                         </div>
                     </div>
                 </div>
