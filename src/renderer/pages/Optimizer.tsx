@@ -13,14 +13,16 @@ interface StartupItem {
 
 const Optimizer: React.FC = () => {
     const { invoke: scanRam, loading: ramScanning } = useIpc(IPC_CHANNELS.RAM_INFO);
-    const { invoke: optimizeRam, loading: ramOptimizing } = useIpc(IPC_CHANNELS.RAM_OPTIMIZE);
+    const { invoke: optimizeRam, loading: ramOptimizing, error: ramError } = useIpc(IPC_CHANNELS.RAM_OPTIMIZE);
     const { invoke: getStartup, loading: startupScanning } = useIpc(IPC_CHANNELS.STARTUP_SCAN);
     const { invoke: toggleStartup, error: startupError } = useIpc(IPC_CHANNELS.STARTUP_TOGGLE);
     const { invoke: rollbackStartup, loading: startupRestoring } = useIpc(IPC_CHANNELS.STARTUP_ROLLBACK);
 
     const [ramUsage, setRamUsage] = useState<number>(0);
     const [ramTotal, setRamTotal] = useState<number>(1);
-    const [ramSaved, setRamSaved] = useState<number | null>(null);
+    const [ramResult, setRamResult] = useState<{
+        itemsRemoved: number; skippedCount: number; bytesFreed: number;
+    } | null>(null);
     const [startupItems, setStartupItems] = useState<StartupItem[]>([]);
     const [startupScanId, setStartupScanId] = useState<number | null>(null);
     const [restoreSuccess, setRestoreSuccess] = useState<string | null>(null);
@@ -52,8 +54,8 @@ const Optimizer: React.FC = () => {
 
     const handleOptimizeRam = async () => {
         try {
-            const result = await optimizeRam();
-            setRamSaved(result.bytesFreed);
+            setRamResult(null);
+            setRamResult(await optimizeRam());
             fetchRam();
         } catch { /* displayed through hook state */ }
     };
@@ -232,15 +234,21 @@ const Optimizer: React.FC = () => {
                             disabled={ramOptimizing || ramScanning}
                             className="w-full py-2.5 rounded-xl font-semibold text-[13px] text-white bg-gradient-to-b from-[#AF52DE] to-[#5E5CE6] border border-white/20 shadow-lg shadow-purple-500/20 active:scale-[0.99] transition-all disabled:opacity-50"
                         >
-                            {ramOptimizing ? 'Purging Memory...' : 'Purge Inactive RAM'}
+                            {ramOptimizing ? 'Trimming working sets...' : 'Trim process working sets'}
                         </button>
                     </div>
 
-                    {ramSaved !== null && (
-                        <div className="mt-4 p-3 bg-[#30D158]/10 border border-[#30D158]/25 rounded-xl text-center w-full">
-                            <div className="text-[11px] text-[#30D158] font-bold uppercase tracking-wider">Memory Freed</div>
-                            <div className="text-[15px] font-bold text-white font-mono mt-0.5">
-                                +{(ramSaved / (1024 ** 2)).toFixed(0)} MB Reclaimed
+                    {ramError && <p role="alert" className="mt-4 text-sm text-[#FF453A]">{ramError}</p>}
+                    {ramResult && (
+                        <div role="status" className="mt-4 p-3 bg-white/5 rounded-xl text-center w-full">
+                            <div className="text-[13px]">
+                                Trimmed {ramResult.itemsRemoved} working sets.
+                                {!!ramResult.skippedCount && <span className="text-[#FF9F0A]"> {ramResult.skippedCount} failed.</span>}
+                            </div>
+                            <div className="text-[12px] font-mono mt-1">
+                                {ramResult.bytesFreed > 0
+                                    ? `Observed RAM decrease: ${(ramResult.bytesFreed / (1024 ** 2)).toFixed(1)} MB`
+                                    : 'No RAM decrease measured'}
                             </div>
                         </div>
                     )}

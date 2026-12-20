@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import os from 'os';
 import { RamOptimizer } from './RamOptimizer';
 
 vi.mock('systeminformation', () => ({
@@ -12,9 +13,10 @@ vi.mock('systeminformation', () => ({
     }
 }));
 
+let output = '';
 vi.mock('child_process', () => ({
     execFile: vi.fn((_file, _args, callback) => {
-        callback(null, '', '');
+        callback(null, { stdout: output }, '');
     })
 }));
 
@@ -30,16 +32,37 @@ describe('RamOptimizer Module', () => {
         expect(result.items[0].metadata?.total).toBe(16 * 1024 * 1024 * 1024);
     });
 
-    it('clean executes memory flush and reports results', async () => {
-        const optimizer = new RamOptimizer();
-        const result = await optimizer.clean();
+    it.each([
+        [3, 0, true], [2, 4, true], [0, 3, false], [0, 0, false]
+    ] as const)('reports %i successful and %i unsuccessful trims', async (succeeded, failed, success) => {
+        const platform = vi.spyOn(os, 'platform').mockReturnValue('win32');
+        try {
+            output = JSON.stringify({ succeeded, failed });
+            const result = await new RamOptimizer().clean();
+            expect(result).toMatchObject({ success, itemsRemoved: succeeded, skippedCount: failed, bytesFreed: 0 });
+            if (!success) expect(result.error).toBeTruthy();
+        } finally {
+            platform.mockRestore();
+        }
+    });
 
-        if (process.platform === 'win32') {
-            expect(result.success).toBe(true);
-            expect(result.itemsRemoved).toBe(1);
-        } else {
-            expect(result.success).toBe(false);
-            expect(result.error).toContain('only supported on Windows');
+    it.each(['', '{}', '{"succeeded":-1,"failed":0}', '{"succeeded":"4","failed":1}'])(
+        'rejects invalid process counts %s', async value => {
+            const platform = vi.spyOn(os, 'platform').mockReturnValue('win32');
+            try {
+                output = value;
+                expect((await new RamOptimizer().clean()).success).toBe(false);
+            } finally {
+                platform.mockRestore();
+            }
+        });
+
+    it('reports unsupported platforms', async () => {
+        const platform = vi.spyOn(os, 'platform').mockReturnValue('linux');
+        try {
+            expect((await new RamOptimizer().clean()).error).toContain('only supported on Windows');
+        } finally {
+            platform.mockRestore();
         }
     });
 

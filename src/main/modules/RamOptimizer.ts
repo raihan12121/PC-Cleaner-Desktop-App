@@ -29,14 +29,13 @@ export class RamOptimizer extends BaseModule {
     }
 
     async clean(): Promise<CleanResult> {
-        let bytesFreed = 0;
-
-        if (os.platform() === 'win32') {
-            try {
-                // Measure before
-                const memBefore = await si.mem();
-
-                const fullScript = `
+        if (os.platform() !== 'win32') {
+            return { itemsRemoved: 0, bytesFreed: 0, success: false, error: 'RAM optimization is only supported on Windows.' };
+        }
+        try {
+            const before = await si.mem();
+            const fullScript = `
+          $ErrorActionPreference = 'Stop'
           if (-not ([System.Management.Automation.PSTypeName]'psapi').Type) {
               Add-Type -TypeDefinition '
               using System;
@@ -46,31 +45,38 @@ export class RamOptimizer extends BaseModule {
                   public static extern int EmptyWorkingSet(IntPtr hwProc);
               }'
           }
+          $succeeded = 0
+          $failed = 0
           Get-Process | Where-Object { $_.Id -ne $PID } | ForEach-Object {
               try {
-                  [psapi]::EmptyWorkingSet($_.Handle) | Out-Null
-              } catch {}
+                  if ([psapi]::EmptyWorkingSet($_.Handle) -ne 0) { $succeeded++ }
+                  else { $failed++ }
+              } catch { $failed++ }
           }
+          [PSCustomObject]@{ succeeded = $succeeded; failed = $failed } | ConvertTo-Json -Compress
         `;
-
-                await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', fullScript]);
-
-                // Measure after
-                const memAfter = await si.mem();
-                const usedBefore = memBefore.used ?? memBefore.active ?? 0;
-                const usedAfter = memAfter.used ?? memAfter.active ?? 0;
-                const freed = usedBefore - usedAfter;
-                bytesFreed = Math.max(0, freed);
-            } catch (e) {
-                console.error('RAM Optimization failed', e);
-                return { itemsRemoved: 0, bytesFreed: 0, success: false, error: String(e) };
+            const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', fullScript]);
+            const { succeeded, failed } = JSON.parse(stdout);
+            if (![succeeded, failed].every(value => Number.isSafeInteger(value) && value >= 0)) {
+                throw new Error('Invalid memory optimization result.');
             }
-        }
+            if (!succeeded) {
+                return {
+                    success: false, itemsRemoved: 0, skippedCount: failed, bytesFreed: 0,
+                    error: failed ? `No working sets trimmed. ${failed} attempts failed.` : 'No eligible processes found.'
+                };
+            }
 
-        if (os.platform() !== 'win32') {
-            return { itemsRemoved: 0, bytesFreed: 0, success: false, error: 'RAM optimization is only supported on Windows.' };
+            // System-wide usage may change independently of the working set calls.
+            const after = await si.mem().catch((): null => null);
+            const delta = (before.used ?? before.active) - (after?.used ?? after?.active);
+            return {
+                success: true, itemsRemoved: succeeded, skippedCount: failed,
+                bytesFreed: Number.isFinite(delta) ? Math.max(0, delta) : 0
+            };
+        } catch (e) {
+            return { itemsRemoved: 0, bytesFreed: 0, success: false, error: String(e) };
         }
-        return { itemsRemoved: 1, bytesFreed, success: true };
     }
 
     async rollback(): Promise<void> {
