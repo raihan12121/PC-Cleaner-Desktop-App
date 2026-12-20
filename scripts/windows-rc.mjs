@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { once } from 'node:events';
@@ -17,6 +17,10 @@ const run = (file, ...args) => execFileSync(file, args, { encoding: 'utf8', time
 const ps = script => run('powershell.exe', '-NoProfile', '-NonInteractive', '-Command', script);
 const uninstallKey = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\pc_cleaner';
 const registered = () => ps("Test-Path -LiteralPath '" + uninstallKey + "'").trim() === 'True';
+const shortcuts = () => ps(`
+    $dirs = [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')
+    Get-ChildItem -LiteralPath $dirs -Recurse -Filter 'PC Cleaner*.lnk' | Select-Object -ExpandProperty Name
+`).trim();
 
 async function waitFor(label, probe) {
     for (let i = 0; i < 150; i++) {
@@ -31,12 +35,20 @@ async function install(v, directory) {
     assert(!registered() && !existsSync(updater));
     run(join(directory, 'PC Cleaner-' + v + ' Setup.exe'), '--silent');
     assert(existsSync(exe(v)) && existsSync(updater) && registered(), 'installation ' + v);
-    console.log('Installed', v);
+    console.log('Installed', v, 'shortcuts:', shortcuts());
 }
 
 async function uninstall(v) {
     run(updater, '--uninstall', '--silent');
-    await waitFor('uninstall', () => !existsSync(exe(v)) && !existsSync(updater) && !registered());
+    await delay(3000);
+    const remaining = existsSync(root) ? readdirSync(root) : [];
+    console.log('Uninstall state', { remaining, registered: registered(), shortcuts: shortcuts() });
+    assert(!registered(), 'Apps & Features entry remains');
+    assert(!shortcuts(), 'PC Cleaner shortcuts remain');
+    assert(!existsSync(exe(v)) && !existsSync(exe('1.0.6')), 'Installed application remains');
+    // Squirrel writes .dead on uninstall. Report any retained updater separately.
+    assert(remaining.every(name => ['.dead', 'Update.exe', 'SquirrelSetup.log'].includes(name)));
+    if (existsSync(updater)) assert(remaining.includes('.dead'), 'Updater still active');
     console.log('Uninstalled', v);
 }
 
@@ -125,27 +137,34 @@ async function removeFixture(invoke) {
     console.log('Removed synthetic orphan');
 }
 
-await install(version, feed);
-await launch(version, cleanup);
-await uninstall(version);
-await install('1.0.6', resolve('baseline/out/make/squirrel.windows/x64'));
-const cron = '17 3 * * *';
-await launch('1.0.6', async invoke => {
-    assert((await invoke('db:saveSchedule', 'DiskCleaner', cron, false)).success);
-});
-run(updater, '--update=' + feed, '--silent');
-await launch(version, async invoke => {
-    assert((await invoke('db:querySchedules')).some(s => s.module === 'DiskCleaner' && s.cron_expr === cron && s.enabled === 0));
-    console.log('Upgrade retained disabled schedule');
-    await removeFixture(invoke);
-});
-await launch(version, async invoke => {
-    const result = await invoke('registry:rollback');
-    assert.equal(result.restored, 1);
-    assert.deepEqual(result.failures, []);
-    for (const [name, data] of Object.entries(values)) {
-        assert.equal(ps("(Get-ItemProperty -LiteralPath 'Registry::" + key + "')." + name).trim(), data);
-    }
-    console.log('Restored all fixture values after restart');
-});
+async function upgrade() {
+    await install('1.0.6', resolve('baseline/out/make/squirrel.windows/x64'));
+    const cron = '17 3 * * *';
+    await launch('1.0.6', async invoke => {
+        assert((await invoke('db:saveSchedule', 'DiskCleaner', cron, false)).success);
+    });
+    run(updater, '--update=' + feed, '--silent');
+    await launch(version, async invoke => {
+        assert((await invoke('db:querySchedules')).some(s => s.module === 'DiskCleaner' && s.cron_expr === cron && s.enabled === 0));
+        console.log('Upgrade retained disabled schedule');
+        await removeFixture(invoke);
+    });
+    await launch(version, async invoke => {
+        const result = await invoke('registry:rollback');
+        assert.equal(result.restored, 1);
+        assert.deepEqual(result.failures, []);
+        for (const [name, data] of Object.entries(values)) {
+            assert.equal(ps("(Get-ItemProperty -LiteralPath 'Registry::" + key + "')." + name).trim(), data);
+        }
+        console.log('Restored all fixture values after restart');
+    });
+}
+
+if (process.argv[2] === 'clean') {
+    await install(version, feed);
+    await launch(version, cleanup);
+} else {
+    assert.equal(process.argv[2], 'upgrade');
+    await upgrade();
+}
 await uninstall(version);
