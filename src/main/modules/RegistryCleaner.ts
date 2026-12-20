@@ -212,6 +212,7 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
 
         return {
             itemsRemoved,
+            removedItemIds: removed.map(item => item.id),
             bytesFreed: 0,
             skippedCount,
             success: itemsRemoved > 0 || items.length === 0,

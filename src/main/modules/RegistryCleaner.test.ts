@@ -148,7 +148,9 @@ describe('RegistryCleaner Module', () => {
         }));
         vi.spyOn(cleaner, 'scan').mockResolvedValue({ items, totalBytes: 0 });
         mockExecError = (_, args) => args[0] === 'delete' && args[1].endsWith('Two') ? new Error('denied') : null;
-        expect((await cleaner.clean(items)).itemsRemoved).toBe(1);
+        const result = await cleaner.clean(items);
+        expect(result).toMatchObject({ itemsRemoved: 1, removedItemIds: ['reg_0'], skippedCount: 1 });
+        expect(items.filter(i => !result.removedItemIds?.includes(i.id)).map(i => i.name)).toEqual(['Two']);
         expect((await cleaner.rollback()).restored).toBe(1);
         const imports = execHistory.filter(h => h.args[0] === 'import');
         expect(imports.map(h => path.basename(h.args[1]))).toEqual(['reg_0.reg']);

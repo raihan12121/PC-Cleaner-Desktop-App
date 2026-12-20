@@ -38,16 +38,18 @@ const Registry: React.FC = () => {
 
         if (confirm(`Clean ${selected.length} registry items? A backup will be created in the recovery folder.`)) {
             setCleaning(true);
+            setCleanSummary(null);
             setRollbackMessage(null);
             try {
                 const result = await window.api.invoke(IPC_CHANNELS.REGISTRY_CLEAN, selected, scanData.scanId);
                 if (result && result.error && (!result.itemsRemoved || result.itemsRemoved === 0)) {
                     throw new Error(result.error);
                 }
+                const removed = new Set<string>(result.removedItemIds ?? []);
                 setCleanSummary(result);
                 setScanData({
                     ...scanData,
-                    items: scanData.items.filter(item => !selected.find(s => s.id === item.id)),
+                    items: scanData.items.filter(item => !removed.has(item.id)),
                 });
                 if (result && result.error && result.itemsRemoved > 0) {
                     alert(`Partially cleaned: ${result.itemsRemoved} keys removed. Note: ${result.error}`);
@@ -120,7 +122,7 @@ const Registry: React.FC = () => {
                     </button>
                     <button
                         onClick={handleClean}
-                        disabled={!scanData || selectedCount === 0 || cleaning}
+                        disabled={!scanData || selectedCount === 0 || cleaning || scanning || rollingBack}
                         className="apple-btn-primary px-5 py-2 rounded-xl text-[13px] font-semibold flex items-center space-x-2 disabled:opacity-50 shadow-md shadow-blue-500/20"
                     >
                         <span>{cleaning ? 'Repairing...' : `Repair (${selectedCount})`}</span>
