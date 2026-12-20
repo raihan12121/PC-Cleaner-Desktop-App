@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { useScan } from '../hooks/useScan';
 import { useIpc } from '../hooks/useIpc';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
 
@@ -68,7 +69,8 @@ const Storage: React.FC = () => {
     // IPC hooks
     const { invoke: getDrives, loading: drivesLoading } = useIpc(IPC_CHANNELS.STORAGE_DRIVES_GET);
     const { invoke: openDrive } = useIpc(IPC_CHANNELS.STORAGE_DRIVE_OPEN);
-    const { invoke: scanSpace, loading: scanLoading } = useIpc(IPC_CHANNELS.STORAGE_LARGE_FILES_SCAN);
+    const { invoke: scanSpace, loading: scanLoading, error: scanError, data: analyzerResult,
+        setData: setAnalyzerResult, clear: clearAnalyzer } = useScan<LargeSpaceResult>(IPC_CHANNELS.STORAGE_LARGE_FILES_SCAN);
     const { invoke: scanApps, loading: appsLoading } = useIpc(IPC_CHANNELS.STORAGE_APPS_SCAN);
     const { invoke: revealItem } = useIpc(IPC_CHANNELS.STORAGE_ITEM_REVEAL);
     const { invoke: deleteFile } = useIpc(IPC_CHANNELS.STORAGE_ITEM_DELETE);
@@ -78,7 +80,6 @@ const Storage: React.FC = () => {
     
     // Space Analyzer state
     const [selectedDrivePath, setSelectedDrivePath] = useState<string>('C:\\');
-    const [analyzerResult, setAnalyzerResult] = useState<LargeSpaceResult | null>(null);
     const [selectedCategory, setSelectedCategory] = useState<string>('All');
     const [fileSearchQuery, setFileSearchQuery] = useState<string>('');
 
@@ -112,17 +113,7 @@ const Storage: React.FC = () => {
         }
     }, [activeTab]);
 
-    const handleScanSpace = async (target?: string) => {
-        const path = target || selectedDrivePath;
-        try {
-            const result = await scanSpace(path, 6);
-            if (result && !result.error) {
-                setAnalyzerResult(result);
-            }
-        } catch (e) {
-            console.error('Space scan failed:', e);
-        }
-    };
+    const handleScanSpace = (target?: string) => scanSpace(target || selectedDrivePath, 6);
 
     const handleScanApps = async () => {
         try {
@@ -355,7 +346,10 @@ const Storage: React.FC = () => {
                             </label>
                             <select
                                 value={selectedDrivePath}
-                                onChange={(e) => setSelectedDrivePath(e.target.value)}
+                                onChange={(e) => {
+                                    clearAnalyzer();
+                                    setSelectedDrivePath(e.target.value);
+                                }}
                                 className="px-3 py-1.5 rounded-xl text-[12px] font-semibold bg-black/[0.05] dark:bg-white/[0.08] border border-[var(--apple-glass-border)] text-[var(--apple-text-primary)] focus:outline-none"
                             >
                                 {drives.map((d) => (
@@ -385,6 +379,7 @@ const Storage: React.FC = () => {
                     </div>
 
                     {/* Scan Results */}
+                    {scanError && <p role="alert">Scan failed. {scanError}</p>}
                     {analyzerResult && (
                         <div className="space-y-6">
                             {/* Summary Cards */}
@@ -428,7 +423,7 @@ const Storage: React.FC = () => {
                             {analyzerResult.topFolders.length > 0 && (
                                 <div className="apple-glass rounded-2xl p-5">
                                     <div className="text-[12px] font-bold text-[var(--apple-text-muted)] uppercase tracking-wider mb-4">
-                                        Largest Folders on {selectedDrivePath}
+                                        Largest Folders on {analyzerResult.targetPath}
                                     </div>
                                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                                         {analyzerResult.topFolders.slice(0, 6).map((folder) => (

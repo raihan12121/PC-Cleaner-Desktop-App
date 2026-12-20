@@ -13,6 +13,21 @@ it('invalidates old duplicate selections immediately and leaves them cleared on 
     expect(error).toHaveBeenLastCalledWith('unavailable');
 });
 
+it('clears analyzer results on drive change even when the old drive finishes later', async () => {
+    const data = vi.fn();
+    const loading = vi.fn();
+    const scan = createScan<string>(data, loading, vi.fn());
+    let finish!: (drive: string) => void;
+    const first = scan.run(() => new Promise(resolve => { finish = resolve; }));
+    scan.clear();
+    finish('C:');
+    await first;
+    expect(data).toHaveBeenLastCalledWith(null);
+    expect(loading).toHaveBeenLastCalledWith(false);
+    await scan.run(async () => 'D:');
+    expect(data).toHaveBeenLastCalledWith('D:');
+});
+
 it('ignores duplicate results arriving after a newer selection', async () => {
     const data = vi.fn();
     const scan = createScan<string>(data, vi.fn(), vi.fn());
