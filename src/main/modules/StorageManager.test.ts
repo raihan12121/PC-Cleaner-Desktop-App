@@ -1,6 +1,6 @@
 import { shell } from 'electron';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { describeVolume, StorageManager } from './StorageManager';
+import { hasAppName, describeVolume, StorageManager } from './StorageManager';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -46,6 +46,11 @@ describe('StorageManager Module', () => {
         vi.mocked(shell.openPath).mockResolvedValueOnce('Access denied').mockResolvedValueOnce('');
         await expect(storageManager.openPath(os.tmpdir())).rejects.toThrow('Access denied');
         await expect(storageManager.openPath(os.tmpdir())).resolves.toBeUndefined();
+    });
+
+    it('only accepts installed app records with nonempty string names', () => {
+        const records = [null, 'bad', {}, { name: 5 }, { name: ' ' }, { name: 'Editor' }];
+        expect(records.filter(hasAppName)).toEqual([{ name: 'Editor' }]);
     });
 
     it('retrieves drive storage overview with formatted fields', async () => {

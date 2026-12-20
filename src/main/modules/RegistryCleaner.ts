@@ -159,7 +159,7 @@ export class RegistryCleaner extends BaseModule<RegistryRestoreResult> {
         for (const item of items) {
             const candidate = current.get(item.path);
             if (!/^reg_[a-z0-9_]+$/i.test(item.id) || !validPathRegex.test(item.path) || !candidate || candidate.name !== item.name ||
-                !item.metadata?.evidence || candidate.metadata.evidence !== item.metadata.evidence) {
+                !item.metadata?.evidence || candidate.metadata?.evidence !== item.metadata.evidence) {
                 console.warn(`Skipping invalid or changed registry candidate: ${item.path}`);
                 skippedCount++;
                 continue;

@@ -7,6 +7,11 @@ import { isPathWithin } from '../validation';
 
 import { assessDrive } from './DriveHealth';
 
+export function hasAppName(item: unknown): item is Record<string, unknown> & { name: string } {
+    return !!item && typeof item === 'object' && 'name' in item &&
+        typeof item.name === 'string' && item.name.trim().length > 0;
+}
+
 interface Volume {
     DriveLetter?: string;
     FileSystemLabel?: string;
@@ -370,11 +375,11 @@ $appsList | ConvertTo-Json -Compress
 
                     try {
                         const parsed = JSON.parse(stdout);
-                        const list = Array.isArray(parsed) ? parsed : [parsed];
+                        const list: unknown[] = Array.isArray(parsed) ? parsed : [parsed];
 
                         const results: InstalledAppInfo[] = list
-                            .filter((item: any) => item && item.name && typeof item.name === 'string')
-                            .map((item: any, index: number) => ({
+                            .filter(hasAppName)
+                            .map((item, index) => ({
                                 id: `app_${index}_${Buffer.from(item.name).toString('base64').slice(0, 12)}`,
                                 name: String(item.name).trim(),
                                 version: item.version ? String(item.version).trim() : 'Unknown',

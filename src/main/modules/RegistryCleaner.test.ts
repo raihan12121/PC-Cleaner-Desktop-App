@@ -35,6 +35,7 @@ import { RegistryCleaner } from './RegistryCleaner';
 
 describe('RegistryCleaner Module', () => {
     beforeEach(() => {
+        vi.spyOn(os, 'platform').mockReturnValue('win32');
         rows = [];
         execHistory.length = 0;
         mockExecError = null;
@@ -44,6 +45,7 @@ describe('RegistryCleaner Module', () => {
     });
 
     afterEach(() => {
+        vi.restoreAllMocks();
         fs.rmSync(tempUserData, { recursive: true, force: true });
     });
 
@@ -75,7 +77,6 @@ describe('RegistryCleaner Module', () => {
 
     it('cleans multiple valid registry keys and groups them in a session backup with manifest', async () => {
         const cleaner = new RegistryCleaner();
-        vi.spyOn(cleaner as any, 'isWindows').mockReturnValue(true);
 
         const items = [
             {
@@ -158,7 +159,6 @@ describe('RegistryCleaner Module', () => {
 
     it('rollback restores ALL registry files within the latest session', async () => {
         const cleaner = new RegistryCleaner();
-        vi.spyOn(cleaner as any, 'isWindows').mockReturnValue(true);
 
         const restoreDir = path.join(tempUserData, 'restore', 'registry');
         const sessionPath = path.join(restoreDir, 'session_1000');
@@ -190,7 +190,6 @@ describe('RegistryCleaner Module', () => {
 
     it('skips dangerous or invalid registry paths outside permitted uninstall keys', async () => {
         const cleaner = new RegistryCleaner();
-        vi.spyOn(cleaner as any, 'isWindows').mockReturnValue(true);
 
         const maliciousItem = {
             id: 'bad_reg',
@@ -208,7 +207,6 @@ describe('RegistryCleaner Module', () => {
 
     it('aborts deletion of registry key if backup export fails', async () => {
         const cleaner = new RegistryCleaner();
-        vi.spyOn(cleaner as any, 'isWindows').mockReturnValue(true);
 
         mockExecError = (file, args) => {
             if (file === 'reg.exe' && args[0] === 'export') {

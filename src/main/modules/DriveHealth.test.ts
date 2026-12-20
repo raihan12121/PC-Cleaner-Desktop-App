@@ -66,9 +66,9 @@ describe('DriveHealth Module', () => {
         const disks = await si.diskLayout();
         const cleaner = new DriveHealth();
         vi.mocked(si.diskLayout).mockResolvedValueOnce([disks[0], { ...disks[1], smartStatus: 'Predicted Failure' }]);
-        expect((await cleaner.scan()).priorityDrive?.metadata.healthStatus).toBe('Failing');
+        expect((await cleaner.scan()).priorityDrive?.metadata?.healthStatus).toBe('Failing');
         vi.mocked(si.diskLayout).mockResolvedValueOnce([disks[0], { ...disks[1], temperature: 30, smartStatus: 'Unknown' }]);
-        expect((await cleaner.scan()).priorityDrive?.metadata.healthScore).toBeNull();
+        expect((await cleaner.scan()).priorityDrive?.metadata?.healthScore).toBeNull();
         vi.mocked(si.diskLayout).mockResolvedValueOnce([]);
         expect((await cleaner.scan()).priorityDrive).toBeNull();
     });

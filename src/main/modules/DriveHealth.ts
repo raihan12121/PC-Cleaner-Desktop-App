@@ -49,7 +49,7 @@ export class DriveHealth extends BaseModule {
         }
 
         // Warnings outrank unavailable readings, which outrank confirmed healthy disks.
-        const rank = (item: ScanItem): number => item.metadata.healthScore ?? 80;
+        const rank = (item: ScanItem): number => item.metadata?.healthScore ?? 80;
         const priorityDrive = items.reduce<ScanItem | null>((worst, item) =>
             !worst || rank(item) < rank(worst) ? item : worst, null);
         return { items, totalBytes: 0, priorityDrive };

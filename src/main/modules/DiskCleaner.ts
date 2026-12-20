@@ -407,9 +407,9 @@ export class DiskCleaner extends BaseModule {
         if (recycleBinItem && options?.confirmRecycleBin) {
             try {
                 const current = await this.scanRecycleBin();
-                if (current && await options.confirmRecycleBin(current.metadata.count, current.size)) {
+                if (current?.metadata?.snapshot && current.metadata.count && await options.confirmRecycleBin(current.metadata.count, current.size)) {
                     const verified = await this.scanRecycleBin();
-                    if (!verified || verified.size !== current.size || verified.metadata.snapshot !== current.metadata.snapshot) {
+                    if (!verified || verified.size !== current.size || verified.metadata?.snapshot !== current.metadata.snapshot) {
                         throw new Error('Recycle Bin contents changed during confirmation.');
                     }
                     await execFileAsync('powershell.exe', [

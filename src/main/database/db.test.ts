@@ -14,7 +14,7 @@ vi.mock('electron', () => ({
     }
 }));
 
-const schedulesStore = new Map<string, any>();
+const schedulesStore = new Map<string, { id: number; module: string; cron_expr: string; enabled: number }>();
 
 vi.mock('better-sqlite3', () => {
     return {
@@ -26,22 +26,22 @@ vi.mock('better-sqlite3', () => {
                 }
             });
             prepare = vi.fn().mockImplementation((sql: string) => ({
-                run: vi.fn().mockImplementation((...args: any[]) => {
+                run: vi.fn().mockImplementation((...args: (number | string)[]) => {
                     if (sql.includes('INSERT INTO schedules')) {
-                        const item = { id: schedulesStore.size + 1, module: args[0], cron_expr: args[1], enabled: args[2] };
-                        schedulesStore.set(args[0], item);
+                        const item = { id: schedulesStore.size + 1, module: String(args[0]), cron_expr: String(args[1]), enabled: Number(args[2]) };
+                        schedulesStore.set(item.module, item);
                         return { lastInsertRowid: item.id };
                     }
                     if (sql.includes('UPDATE schedules')) {
                         const existing = Array.from(schedulesStore.values()).find(s => s.id === args[2]);
                         if (existing) {
-                            existing.cron_expr = args[0];
-                            existing.enabled = args[1];
+                            existing.cron_expr = String(args[0]);
+                            existing.enabled = Number(args[1]);
                         }
                         return { changes: 1 };
                     }
                     if (sql.includes('DELETE FROM schedules')) {
-                        schedulesStore.delete(args[0]);
+                        schedulesStore.delete(String(args[0]));
                         return { changes: 1 };
                     }
                     return { lastInsertRowid: 1 };
@@ -52,7 +52,7 @@ vi.mock('better-sqlite3', () => {
                     }
                     return [];
                 }),
-                get: vi.fn().mockImplementation((...args: any[]) => {
+                get: vi.fn().mockImplementation((...args: string[]) => {
                     if (sql.includes('FROM schedules WHERE module = ?')) {
                         return schedulesStore.get(args[0]);
                     }

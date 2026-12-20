@@ -5,7 +5,23 @@ export interface ScanItem {
     size: number; // in bytes
     category: string; // e.g. "Cache", "Temp Files", "Logs"
     selected: boolean; // default selection state
-    metadata?: any; // any extra data specific to the module
+    metadata?: {
+        rootDir?: string;
+        dev?: number;
+        ino?: number;
+        mtimeMs?: number;
+        digest?: string;
+        evidence?: string;
+        isRecycleBin?: boolean;
+        count?: number;
+        snapshot?: string;
+        total?: number;
+        type?: string;
+        interfaceType?: string;
+        healthScore?: number | null;
+        healthStatus?: string;
+        temperature?: string;
+    };
 }
 
 export interface ScanResult {
@@ -33,7 +49,7 @@ export abstract class BaseModule<RestoreResult = void> {
      * @param options Optional configuration for the scan
      * @returns A preview of what can be cleaned
      */
-    abstract scan(options?: any): Promise<ScanResult>;
+    abstract scan(options?: unknown): Promise<ScanResult>;
 
     /**
      * Performs the cleanup action on the provided items
@@ -42,7 +58,7 @@ export abstract class BaseModule<RestoreResult = void> {
      * @param options Optional cleanup options (e.g. secure shredding)
      * @returns Stats about the cleanup operation
      */
-    abstract clean(items: ScanItem[], options?: any): Promise<CleanResult>;
+    abstract clean(items: ScanItem[], options?: unknown): Promise<CleanResult>;
 
     /**
      * Restores the system to the state before the last clean() operation

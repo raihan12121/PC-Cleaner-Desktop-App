@@ -207,8 +207,8 @@ export class DuplicateFinder extends BaseModule<DuplicateRestoreResult> {
                 if (fs.existsSync(item.path)) {
                     const group = groups.get(item.category) ?? [];
                     const keeper = group.find(candidate => !selected.has(candidate.id));
-                    if (group.length < 2 || (!keeper && !allowAll) || !await this.unchanged(item) ||
-                        (keeper && (keeper.metadata.digest !== item.metadata.digest || !await this.unchanged(keeper)))) {
+                    if (!item.metadata?.digest || group.length < 2 || (!keeper && !allowAll) || !await this.unchanged(item) ||
+                        (keeper && (keeper.metadata?.digest !== item.metadata.digest || !await this.unchanged(keeper)))) {
                         skippedCount++;
                         continue;
                     }
