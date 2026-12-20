@@ -1,3 +1,4 @@
+import type { Args, RequestChannel, Result } from '../../main/ipc/contract';
 import { useEffect, useMemo, useState } from 'react';
 
 // Invalidate previous selections synchronously. Only the latest request may publish data.
@@ -26,16 +27,13 @@ export function createScan<T>(setData: (data: T | null) => void, setLoading: (lo
     return { run, clear, cancel: () => { generation++; } };
 }
 
-export function useScan<T>(channel: string) {
+export function useScan<K extends RequestChannel>(channel: K) {
+    type T = Result<K>;
     const [data, setData] = useState<T | null>(null);
     const [loading, setLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const scan = useMemo(() => createScan<T>(setData, setLoading, setError), []);
     useEffect(() => scan.cancel, [scan]);
-    const invoke = (...args: unknown[]) => scan.run(async () => {
-        const result = await window.api.invoke(channel, ...args);
-        if (!result || result.error) throw new Error(result?.error || 'Scan returned no result.');
-        return result;
-    });
+    const invoke = (...args: Args<K>) => scan.run(() => window.api.invoke(channel, ...args));
     return { invoke, loading, error, data, setData, clear: scan.clear };
 }

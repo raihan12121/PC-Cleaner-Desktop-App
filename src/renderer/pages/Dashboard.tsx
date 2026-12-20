@@ -47,7 +47,7 @@ const Dashboard: React.FC = () => {
                 });
                 setHealthScore(null);
 
-                if (info && !info.error) {
+                if (info) {
                     const mainDisk = info.disk?.find((d: { mount?: string; used?: number; size?: number }): boolean => Boolean(d.mount?.toLowerCase().startsWith('c:'))) || info.disk?.[0];
                     let diskScore = 100;
                     if (mainDisk && mainDisk.size > 0) {

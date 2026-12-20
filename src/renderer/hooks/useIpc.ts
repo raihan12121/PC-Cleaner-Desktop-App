@@ -1,25 +1,24 @@
+import type { Args, RequestChannel, Result } from '../../main/ipc/contract';
 import { useState, useCallback } from 'react';
 
 /**
  * A handy hook to manage IPC call states (loading, error, data).
  */
-export function useIpc<T = any>(channel: string) {
+export function useIpc<K extends RequestChannel>(channel: K) {
+    type T = Result<K>;
     const [data, setData] = useState<T | null>(null);
     const [loading, setLoading] = useState<boolean>(false);
     const [error, setError] = useState<string | null>(null);
 
-    const invoke = useCallback(async (...args: any[]) => {
+    const invoke = useCallback(async (...args: Args<K>) => {
         setLoading(true);
         setError(null);
         try {
             const result = await window.api.invoke(channel, ...args);
-            if (result && result.error) {
-                throw new Error(result.error);
-            }
             setData(result);
             return result;
-        } catch (err: any) {
-            setError(err.message || 'Unknown error');
+        } catch (err) {
+            setError(err instanceof Error ? err.message : String(err));
             throw err;
         } finally {
             setLoading(false);

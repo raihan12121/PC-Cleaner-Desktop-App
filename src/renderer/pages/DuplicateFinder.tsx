@@ -2,12 +2,7 @@ import { groupDuplicates } from './duplicateGroups';
 import React, { useState } from 'react';
 import { useScan } from '../hooks/useScan';
 import type { DuplicateCleanResult, DuplicateSession, DuplicateRestoreResult } from '../../main/modules/DuplicateFinder';
-import { ScanResult } from '../../main/modules/BaseModule';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
-
-interface DuplicateScanResult extends ScanResult {
-    scanId?: number;
-}
 
 function formatBytes(bytes: number): string {
     if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
@@ -18,7 +13,7 @@ function formatBytes(bytes: number): string {
 }
 
 const DuplicateFinder: React.FC = () => {
-    const { invoke: startScan, loading: scanning, error, data: scanData, setData: setScanData } = useScan<DuplicateScanResult>(IPC_CHANNELS.DUPLICATE_SCAN);
+    const { invoke: startScan, loading: scanning, error, data: scanData, setData: setScanData } = useScan(IPC_CHANNELS.DUPLICATE_SCAN);
     const [cleaning, setCleaning] = useState(false);
     const [restoring, setRestoring] = useState(false);
     const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
@@ -35,7 +30,7 @@ const DuplicateFinder: React.FC = () => {
                 setRestoreStatus(null);
                 startScan({ directory: res.path });
             }
-        } catch (e: any) {
+        } catch (e) {
             console.error('Failed to open directory dialog:', e);
         }
     };
@@ -76,8 +71,8 @@ const DuplicateFinder: React.FC = () => {
                     items: scanData.items.filter(item => !removedSet.has(item.id)),
                     totalBytes: Math.max(0, scanData.totalBytes - (result.sourceBytesRemoved || 0))
                 });
-            } catch (e: any) {
-                alert('Deduplication failed: ' + (e?.message || e));
+            } catch (e) {
+                alert('Deduplication failed: ' + (e instanceof Error ? e.message : String(e)));
             } finally {
                 setCleaning(false);
             }

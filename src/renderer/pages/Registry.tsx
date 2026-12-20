@@ -3,23 +3,8 @@ import React, { useState } from 'react';
 import { useIpc } from '../hooks/useIpc';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
 
-interface ScanItem {
-    id: string;
-    path: string;
-    name: string;
-    size: number;
-    category: string;
-    selected: boolean;
-}
-
-interface ScanResult {
-    items: ScanItem[];
-    totalBytes: number;
-    scanId: number;
-}
-
 const Registry: React.FC = () => {
-    const { invoke: startScan, loading: scanning, error, data: scanData, setData: setScanData } = useIpc<ScanResult>(IPC_CHANNELS.REGISTRY_SCAN);
+    const { invoke: startScan, loading: scanning, error, data: scanData, setData: setScanData } = useIpc(IPC_CHANNELS.REGISTRY_SCAN);
     const { invoke: rollbackRegistry, loading: rollingBack } = useIpc(IPC_CHANNELS.REGISTRY_ROLLBACK);
     const [cleaning, setCleaning] = useState(false);
     const [cleanSummary, setCleanSummary] = useState<{ itemsRemoved: number } | null>(null);
@@ -28,7 +13,7 @@ const Registry: React.FC = () => {
     const handleScan = () => {
         setCleanSummary(null);
         setRollbackMessage(null);
-        startScan();
+        void startScan().catch(() => { /* Shown by the scan hook. */ });
     };
 
     const handleClean = async () => {
@@ -54,8 +39,8 @@ const Registry: React.FC = () => {
                 if (result && result.error && result.itemsRemoved > 0) {
                     alert(`Partially cleaned: ${result.itemsRemoved} keys removed. Note: ${result.error}`);
                 }
-            } catch (e: any) {
-                alert('Registry cleanup failed: ' + (e?.message || e));
+            } catch (e) {
+                alert('Registry cleanup failed: ' + (e instanceof Error ? e.message : String(e)));
             } finally {
                 setCleaning(false);
             }
@@ -74,8 +59,8 @@ const Registry: React.FC = () => {
                 setCleanSummary(null);
                 setRollbackMessage(status);
                 void startScan().catch(() => { /* Scan errors are displayed separately. */ });
-            } catch (e: any) {
-                alert('Rollback failed: ' + (e?.message || e));
+            } catch (e) {
+                alert('Rollback failed: ' + (e instanceof Error ? e.message : String(e)));
             }
         }
     };

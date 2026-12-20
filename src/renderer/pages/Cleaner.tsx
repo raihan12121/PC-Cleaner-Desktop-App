@@ -1,21 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useIpc } from '../hooks/useIpc';
 
-interface ScanItem {
-    id: string;
-    path: string;
-    name: string;
-    size: number;
-    category: string;
-    selected: boolean;
-}
-
-interface ScanResult {
-    items: ScanItem[];
-    totalBytes: number;
-    scanId: number;
-}
-
 interface CleanSummary {
     itemsRemoved: number;
     bytesFreed: number;
@@ -52,7 +37,7 @@ const formatBytes = (bytes: number) => {
 };
 
 const Cleaner: React.FC = () => {
-    const { invoke, loading: scanning, error, data: scanData, setData: setScanData } = useIpc<ScanResult>('disk:scan');
+    const { invoke, loading: scanning, error, data: scanData, setData: setScanData } = useIpc('disk:scan');
     const [cleaning, setCleaning] = useState(false);
     const [cleanProgress, setCleanProgress] = useState<CleanProgress | null>(null);
     const [cleanSummary, setCleanSummary] = useState<CleanSummary | null>(null);
@@ -78,7 +63,7 @@ const Cleaner: React.FC = () => {
         setCleanProgress(null);
         setSelectedCategory('All');
         setVisibleCount(250);
-        invoke();
+        void invoke().catch(() => { /* Shown by the scan hook. */ });
     };
 
     const handleClean = async () => {

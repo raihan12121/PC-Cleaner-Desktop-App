@@ -21,7 +21,7 @@ const Optimizer: React.FC = () => {
     const [ramUsage, setRamUsage] = useState<number>(0);
     const [ramTotal, setRamTotal] = useState<number>(1);
     const [ramResult, setRamResult] = useState<{
-        itemsRemoved: number; skippedCount: number; bytesFreed: number;
+        itemsRemoved: number; skippedCount?: number; bytesFreed: number;
     } | null>(null);
     const [startupItems, setStartupItems] = useState<StartupItem[]>([]);
     const [startupError, setStartupError] = useState<string | null>(null);
@@ -92,8 +92,8 @@ const Optimizer: React.FC = () => {
                 await rollbackStartup();
                 setRestoreSuccess('Startup items restored successfully from backup.');
                 fetchStartup();
-            } catch (e: any) {
-                alert('Restore failed: ' + (e?.message || e));
+            } catch (e) {
+                alert('Restore failed: ' + (e instanceof Error ? e.message : String(e)));
             }
         }
     };

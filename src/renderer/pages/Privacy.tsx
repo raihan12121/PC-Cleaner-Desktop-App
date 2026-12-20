@@ -1,17 +1,8 @@
 import React, { useState } from 'react';
 import { useIpc } from '../hooks/useIpc';
 
-interface ScanItem {
-    id: string;
-    path: string;
-    name: string;
-    size: number;
-    category: string;
-    selected: boolean;
-}
-
 const Privacy: React.FC = () => {
-    const { invoke: scan, loading: scanning, error: scanError, data: scanData, setData: setScanData } = useIpc<{ items: ScanItem[], totalBytes: number, scanId: number }>('privacy:scan');
+    const { invoke: scan, loading: scanning, error: scanError, data: scanData, setData: setScanData } = useIpc('privacy:scan');
     const { invoke: clean, loading: cleaning, error: cleanError } = useIpc('privacy:clean');
 
     const [cleaned, setCleaned] = useState(false);
@@ -64,7 +55,7 @@ const Privacy: React.FC = () => {
                 </div>
                 <div className="flex items-center space-x-3">
                     <button
-                        onClick={() => { setCleaned(false); setCleanSummary(null); scan(); }}
+                        onClick={() => { setCleaned(false); setCleanSummary(null); void scan().catch(() => { /* Shown by the scan hook. */ }); }}
                         disabled={scanning || cleaning}
                         className="apple-btn-secondary px-4 py-2 rounded-xl text-[13px] font-semibold flex items-center space-x-2 disabled:opacity-50"
                     >
@@ -213,7 +204,7 @@ const Privacy: React.FC = () => {
                             </p>
                         )}
                         <button
-                            onClick={() => { setCleaned(false); setCleanSummary(null); scan(); }}
+                            onClick={() => { setCleaned(false); setCleanSummary(null); void scan().catch(() => { /* Shown by the scan hook. */ }); }}
                             className="mt-6 apple-btn-secondary px-5 py-2 rounded-xl text-[13px] font-semibold"
                         >
                             Scan Again

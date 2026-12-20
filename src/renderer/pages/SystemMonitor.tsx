@@ -34,8 +34,8 @@ const SystemMonitor: React.FC = () => {
                 const procList = await getProcesses();
                 if (!current()) return;
 
-                if (info && !info.error) {
-                    const cpuUsage = Number(info.currentLoad?.currentLoad ?? info.cpu?.currentLoad ?? 0);
+                if (info) {
+                    const cpuUsage = Number(info.cpu?.currentLoad ?? 0);
                     const totalMem = info.mem?.total || 1;
                     const usedMem = info.mem?.used ?? info.mem?.active ?? 0;
                     const ramUsage = (usedMem / totalMem) * 100;

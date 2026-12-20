@@ -3,55 +3,7 @@ import { useScan } from '../hooks/useScan';
 import { useIpc } from '../hooks/useIpc';
 import { IPC_CHANNELS } from '../../main/ipc/channels';
 
-interface DriveInfo {
-    letter: string;
-    mount: string;
-    label: string;
-    fsType: string;
-    totalBytes: number;
-    usedBytes: number;
-    freeBytes: number;
-    usedPercentage: number;
-    healthStatus: string;
-    driveType: string;
-    physicalDiskName?: string;
-    physicalDiskType?: string;
-}
-
-interface LargeFileInfo {
-    id: string;
-    path: string;
-    name: string;
-    size: number;
-    extension: string;
-    category: 'Video' | 'Archive' | 'Disk Image' | 'Document' | 'Executable' | 'Audio' | 'Other';
-    modifiedTime: string;
-}
-
-interface FolderSizeInfo {
-    path: string;
-    name: string;
-    size: number;
-    fileCount: number;
-}
-
-interface LargeSpaceResult {
-    targetPath: string;
-    totalScannedFiles: number;
-    totalScannedBytes: number;
-    topFiles: LargeFileInfo[];
-    topFolders: FolderSizeInfo[];
-}
-
-interface InstalledAppInfo {
-    id: string;
-    name: string;
-    version: string;
-    publisher: string;
-    location: string;
-    size: number;
-    installDate: string;
-}
+import type { DriveInfo, LargeFileInfo, InstalledAppInfo } from '../../main/modules/StorageManager';
 
 const formatBytes = (bytes: number, decimals = 1): string => {
     if (!bytes || isNaN(bytes) || bytes <= 0) return '0 B';
@@ -70,7 +22,7 @@ const Storage: React.FC = () => {
     const { invoke: getDrives, loading: drivesLoading } = useIpc(IPC_CHANNELS.STORAGE_DRIVES_GET);
     const { invoke: openDrive } = useIpc(IPC_CHANNELS.STORAGE_DRIVE_OPEN);
     const { invoke: scanSpace, loading: scanLoading, error: scanError, data: analyzerResult,
-        clear: clearAnalyzer } = useScan<LargeSpaceResult>(IPC_CHANNELS.STORAGE_LARGE_FILES_SCAN);
+        clear: clearAnalyzer } = useScan(IPC_CHANNELS.STORAGE_LARGE_FILES_SCAN);
     const { invoke: scanApps, loading: appsLoading } = useIpc(IPC_CHANNELS.STORAGE_APPS_SCAN);
     const { invoke: revealItem } = useIpc(IPC_CHANNELS.STORAGE_ITEM_REVEAL);
     const { invoke: deleteFile, loading: deleting } = useIpc(IPC_CHANNELS.STORAGE_ITEM_DELETE);

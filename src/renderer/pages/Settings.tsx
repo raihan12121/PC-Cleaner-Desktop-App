@@ -43,9 +43,9 @@ const Settings: React.FC = () => {
     };
 
     useEffect(() => {
-        getSchedules().then((schedules: any) => {
+        getSchedules().then((schedules) => {
             if (Array.isArray(schedules)) {
-                const diskSched = schedules.find((s: any) => s.module === 'DiskCleaner');
+                const diskSched = schedules.find((s) => s.module === 'DiskCleaner');
                 if (diskSched) {
                     setScheduledScan(Boolean(diskSched.enabled));
                 }
